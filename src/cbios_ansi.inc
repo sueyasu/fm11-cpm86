@@ -58,11 +58,7 @@ ansi_putc:
     je .native_esc
     jmp .done
 .native_esc:
-    mov bl,al
-    mov al,ANSI_ESC
-    call ansi_raw
-    mov al,bl
-    call ansi_raw
+    call ansi_escape_pair
     jmp .done
 .start_csi:
     mov byte [ansi_state],2
@@ -235,20 +231,16 @@ ansi_putc:
     je .clear2
     cmp bl,1
     je .clear1
-    mov al,ANSI_ESC
-    call ansi_raw
     mov al,'Y'
-    call ansi_raw
+    call ansi_escape_pair
     jmp .done
 .clear2:
     mov al,[ansi_row]
     mov [ansi_work_row],al
     mov al,[ansi_col]
     mov [ansi_work_col],al
-    mov al,ANSI_ESC
-    call ansi_raw
     mov al,'*'
-    call ansi_raw
+    call ansi_escape_pair
     mov al,[ansi_work_row]
     mov ah,[ansi_work_col]
     call ansi_goto
@@ -265,10 +257,8 @@ ansi_putc:
     jae .clear1current
     mov ah,1
     call ansi_goto
-    mov al,ANSI_ESC
-    call ansi_raw
     mov al,'T'
-    call ansi_raw
+    call ansi_escape_pair
     inc byte [ansi_iter]
     jmp .clear1loop
 .clear1current:
@@ -388,31 +378,27 @@ ansi_goto:
     mov ah,ANSI_COLS
 .maxcol:
     mov bx,ax
+    push dx
     mov al,0x12
-    call ansi_raw
-    mov al,bh
-    dec al
-    call ansi_raw
-    mov al,bl
-    dec al
-    call ansi_raw
+    mov ah,bh
+    dec ah
+    mov dl,bl
+    dec dl
+    call ansi_three
+    pop dx
     mov [ansi_row],bx       ; commit tracked row/column only on success
     ret
 
 ansi_clear_home:
-    mov al,0x16
-    call ansi_raw
-    mov al,0x0b
-    call ansi_raw
+    mov ax,0x0b16
+    call ansi_two
     mov byte [ansi_row],1
     mov byte [ansi_col],1
     ret
 
 ansi_eol:
-    mov al,ANSI_ESC
-    call ansi_raw
     mov al,'T'
-    jmp ansi_raw
+    jmp ansi_escape_pair
 
 ; CL=number of cells to blank, never move caller's cursor permanently.
 ansi_spaces:
@@ -423,10 +409,11 @@ ansi_spaces:
     cmp cl,bl
     jae ansi_eol           ; avoid wrap/scroll at the right margin
 .space:
-    mov al,' '
-    call ansi_raw
-    dec cl
-    jnz .space
+    push si
+    xor si,si
+    call local_native_block
+    pop si
+    jc ansi_putc.failed
 .end:
     ret
 
@@ -574,12 +561,34 @@ ansi_sgr_param:
     ret
 
 ansi_apply_attr:
-    mov al,ANSI_ESC
-    call ansi_raw
     mov al,'G'
-    call ansi_raw
-    mov al,[ansi_attr]
-    jmp ansi_raw
+    mov ah,al
+    mov al,ANSI_ESC
+    mov dl,[ansi_attr]
+    jmp ansi_three
+
+; Batch complete native sequences; no delayed output or change to CONOUT.
+ansi_escape_pair:
+    mov ah,al
+    mov al,ANSI_ESC
+ansi_two:
+    push cx
+    mov cl,2
+    jmp short ansi_emit
+ansi_three:
+    push cx
+    mov cl,3
+    mov [ansi_bytes+2],dl
+ansi_emit:
+    mov [ansi_bytes],ax
+    push si
+    mov si,ansi_bytes
+    call local_native_block
+    pop si
+    pop cx
+    jc ansi_putc.failed
+    ret
+ansi_bytes times 3 db 0
 
 ansi_color_map db 0,2,4,6,1,3,5,7
 ansi_state db 0

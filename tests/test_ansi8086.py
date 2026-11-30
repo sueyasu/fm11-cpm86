@@ -30,6 +30,28 @@ local_native_putc:
     pop bx
     stc
     ret
+local_native_block:
+    push ax
+    push cx
+    push si
+    xor ch,ch
+    jcxz .done
+.next:
+    mov al,' '
+    or si,si
+    jz .send
+    mov al,[si]
+    inc si
+.send:
+    call local_native_putc
+    jc .done
+    loop .next
+    clc
+.done:
+    pop si
+    pop cx
+    pop ax
+    ret
 %include "{source}"
 log_count dw 0
 fail_after dw 0xffff
