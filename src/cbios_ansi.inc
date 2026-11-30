@@ -247,30 +247,15 @@ ansi_putc:
     jmp .done
 .clear1:
     mov al,[ansi_row]
-    mov [ansi_work_row],al
-    mov al,[ansi_col]
-    mov [ansi_work_col],al
-    mov byte [ansi_iter],1
-.clear1loop:
-    mov al,[ansi_iter]
-    cmp al,[ansi_work_row]
-    jae .clear1current
-    mov ah,1
-    call ansi_goto
-    mov al,'T'
-    call ansi_escape_pair
-    inc byte [ansi_iter]
-    jmp .clear1loop
-.clear1current:
-    mov al,[ansi_work_row]
-    mov ah,1
-    call ansi_goto
-    mov cl,[ansi_work_col]
-    call ansi_spaces
-    mov al,[ansi_work_row]
-    mov ah,[ansi_work_col]
-    call ansi_goto
-    jmp .done
+    cmp al,1
+    jbe .line_start
+    dec al
+    mov dh,al
+    mov dl,1
+    mov al,1
+    mov ah,ANSI_COLS
+    call ansi_rectangle
+    jmp .line_start
 .erase_line:
     mov bl,[ansi_p1]
     cmp bl,2
@@ -280,36 +265,29 @@ ansi_putc:
     call ansi_eol
     jmp .done
 .line_all:
-    mov al,[ansi_col]
-    mov [ansi_work_col],al
-    mov al,[ansi_row]
-    mov ah,1
-    call ansi_goto
-    call ansi_eol
-    mov al,[ansi_row]
-    mov ah,[ansi_work_col]
-    call ansi_goto
-    jmp .done
+    mov ah,ANSI_COLS
+    jmp .line_rect
 .line_start:
-    mov al,[ansi_col]
-    mov [ansi_work_col],al
-    mov al,[ansi_row]
-    mov ah,1
-    call ansi_goto
-    mov cl,[ansi_work_col]
-    call ansi_spaces
-    mov al,[ansi_row]
-    mov ah,[ansi_work_col]
-    call ansi_goto
-    jmp .done
+    mov ah,[ansi_col]
+.line_rect:
+    mov al,1
+    jmp .current_rect
 .erase_chars:
     call ansi_count
+    mov al,ANSI_COLS+1
+    sub al,[ansi_col]
+    cmp cl,al
+    jbe .count_ok
+    mov cl,al
+.count_ok:
     mov al,[ansi_col]
-    mov [ansi_work_col],al
-    call ansi_spaces
-    mov al,[ansi_row]
-    mov ah,[ansi_work_col]
-    call ansi_goto
+    mov ah,al
+    add ah,cl
+    dec ah
+.current_rect:
+    mov dl,[ansi_row]
+    mov dh,dl
+    call ansi_rectangle
     jmp .done
 .sgr:
     mov di,ansi_p1
@@ -400,22 +378,23 @@ ansi_eol:
     mov al,'T'
     jmp ansi_escape_pair
 
-; CL=number of cells to blank, never move caller's cursor permanently.
-ansi_spaces:
-    mov bl,ANSI_COLS+1
-    sub bl,[ansi_col]
-    or cl,cl
-    jz .end
-    cmp cl,bl
-    jae ansi_eol           ; avoid wrap/scroll at the right margin
-.space:
-    push si
-    xor si,si
-    call local_native_block
-    pop si
+; AL/AH first/last column, DL/DH first/last row (1-based).
+ansi_rectangle:
+    dec al
+    dec ah
+    dec dl
+    dec dh
+    mov [ansi_rect+3],al
+    mov [ansi_rect+5],dl
+    mov [ansi_rect+7],ah
+    mov [ansi_rect+9],dh
+    mov al,[ansi_attr]
+    mov [ansi_rect],al
+    mov si,ansi_rect
+    call local_native_rect
     jc ansi_putc.failed
-.end:
     ret
+ansi_rect db 7,32,0,0,0,0,0,0,0,0,0x0e
 
 ; Native control and ordinary printable character position tracking.
 ansi_raw_tracked:

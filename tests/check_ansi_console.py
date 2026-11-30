@@ -43,7 +43,7 @@ for param in ("cmp al,1", "cmp al,5", "cmp al,7",
               "cmp al,39", "cmp al,30", "cmp al,37",
               "cmp al,90", "cmp al,97"):
     assert param in ansi
-assert ".clear1loop:" in ansi and ".line_all:" in ansi
+assert "ansi_rectangle:" in ansi and ".line_all:" in ansi
 assert "ansi_work_row db 1" in ansi and "ansi_work_col db 1" in ansi
 assert "ansi_iter db 1" in ansi
 assert "ANSI_MAX_PARAMS equ 8" in ansi

@@ -54,6 +54,8 @@ local_subcall:
     mov al,bh
     out dx,al
     inc dx
+    cmp bl,0x20
+    je .rect
     cmp bl,SUB_STRINGOUT
     jne .single
     push si
@@ -78,6 +80,11 @@ local_subcall:
 .filled:
     pop si
     jmp short .release
+.rect:
+    dec dx
+    push si
+    mov cx,11
+    jmp .copy
 .single:
     xor al,al
     out dx,al
@@ -128,6 +135,13 @@ local_native_block:
     push ax
     mov ah,cl
     mov al,SUB_STRINGOUT
+    call local_subcall
+    pop ax
+    ret
+
+local_native_rect:
+    push ax
+    mov ax,0x0b20
     call local_subcall
     pop ax
     ret

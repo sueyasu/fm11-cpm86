@@ -52,6 +52,26 @@ local_native_block:
     pop cx
     pop ax
     ret
+local_native_rect:
+    push ax
+    push cx
+    push si
+    mov al,0x20
+    call local_native_putc
+    jc .done
+    mov cx,11
+.next:
+    mov al,[si]
+    inc si
+    call local_native_putc
+    jc .done
+    loop .next
+    clc
+.done:
+    pop si
+    pop cx
+    pop ax
+    ret
 %include "{source}"
 log_count dw 0
 fail_after dw 0xffff
@@ -112,7 +132,7 @@ feed(u, b"\x1b[999;999H")
 assert output(u) == bytes([0x12, 79, 24])
 assert (byte(u,row), byte(u,col)) == (25,80)
 feed(u, b"\x1b[3X")
-assert output(u).endswith(b"\x1bT" + bytes([0x12,79,24]))
+assert output(u).endswith(bytes([0x20,7,32,0,79,0,24,0,79,0,24,14]))
 assert (byte(u,row), byte(u,col)) == (25,80)
 u = machine()
 feed(u, b"\t")
@@ -130,3 +150,9 @@ u.mem_write(fail, struct.pack("<H", 0xffff))
 feed(u, b"A")
 assert output(u) == b"\x12A" and byte(u,col) == 2
 print("PASS: shared ANSI translator (8086 execution, mock transport)")
+
+# CSI 1 J: two rectangles, no cursor movement or wrapping.
+u = machine()
+feed(u, b"\x1b[3;5H\x1b[31m\x1b[1J")
+assert output(u).endswith(bytes([0x20,2,32,0,0,0,0,0,79,0,1,14, 0x20,2,32,0,0,0,2,0,4,0,2,14]))
+assert (byte(u,row), byte(u,col)) == (3,5)
