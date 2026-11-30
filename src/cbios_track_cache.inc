@@ -254,7 +254,9 @@ cache_flush_window:
 .loop:
     call cache_bit
     test [cache_dirty+di],ax
-    jz .next
+    jnz .dirty
+    jmp .next
+.dirty:
     ; Save the BDOS-selected disk position; physical transport uses it.
     mov al,[cur_disk]
     mov [cache_saved_drive],al
@@ -271,8 +273,15 @@ cache_flush_window:
     mov ax,bx
     shl ax,1
     mov [cur_sector],ax
+    cmp byte [cur_disk],8
+    jne .single
+    call cache_hdd_run
+    jmp .restore
+.single:
+    mov bp,1
     call cache_copy_out
     call sector_physical_write
+.restore:
     pushf
     mov al,[cache_saved_drive]
     mov [cur_disk],al
@@ -282,13 +291,21 @@ cache_flush_window:
     mov [cur_sector],ax
     popf
     jc .fail
+    ; Clear only after the complete run succeeded.
+.clear_run:
     call cache_bit
     not ax
     and [cache_dirty+di],ax
+    dec bp
+    jz .next
+    inc bx
+    jmp short .clear_run
 .next:
     inc bx
     cmp bx,32
-    jb .loop
+    jae .all_done
+    jmp .loop
+.all_done:
     clc
     jmp .done
 .fail:
@@ -303,6 +320,62 @@ cache_flush_window:
     pop cx
     pop bx
     pop ax
+    ret
+
+; SI=window, BX=first dirty sector. Return BP=run length, CF=result.
+; Cache window is physically contiguous; restrict a run to a 64 KiB
+; DMA bank and a maximum of 16 records. No bounce copy on the HDD path.
+cache_hdd_run:
+    push bx
+    mov bp,1
+.scan:
+    cmp bp,16
+    jae .scanned
+    inc bx
+    cmp bx,32
+    jae .scanned
+    call cache_bit
+    test [cache_dirty+di],ax
+    jz .scanned
+    inc bp
+    jmp short .scan
+.scanned:
+    pop bx
+    mov di,si
+    shl di,1
+    mov ax,[cache_segments+di]
+    push ax
+    push bx
+    mov cl,8
+    shl bx,cl
+    mov di,ax
+    mov cl,4
+    shl di,cl
+    add di,bx               ; physical low word
+    mov ax,di
+    neg ax
+    jz .bank_ok
+    mov cl,8
+    shr ax,cl
+    cmp ax,bp
+    jae .bank_ok
+    mov bp,ax
+.bank_ok:
+    pop bx
+    pop ax
+    or bp,bp
+    jz .bounce
+    push bx
+    mov cl,8
+    shl bx,cl
+    mov cx,bp
+    call hdd_write_run
+    pop bx
+    ret
+.bounce:
+    mov bp,1
+    call cache_copy_out
+    call sector_physical_write
     ret
 
 ; Flush both windows, including pending data for other drives.

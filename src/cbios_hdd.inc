@@ -146,10 +146,38 @@ hdd_transfer:
     push ax
     push bx
     push cx
+    mov ax,cs
+    mov bx,fdc2d_buffer
+    mov cl,1
+    call hdd_transfer_buffer
+    pop cx
+    pop bx
+    pop ax
+    ret
+
+; AX=DMA segment, BX=offset, CL=number of 256-byte records (1..32).
+; Direct transfer from cache; retry policy identical to single sector.
+hdd_write_run:
+    mov byte [hdd_rw],1
+hdd_transfer_buffer:
+    push ax
+    push bx
+    push cx
     push dx
     push si
     push di
     push bp
+    or cl,cl
+    jnz .count_nonzero
+    jmp .bad
+.count_nonzero:
+    cmp cl,32
+    jbe .count_ok
+    jmp .bad
+.count_ok:
+    mov byte [hdd_count+1],cl
+    mov [hdd_dma_seg],ax
+    mov [hdd_dma_off],bx
     ; DWORD LBA = track * 32 + (record >> 1)
     mov ax,[cur_track]
     mov bx,32
@@ -161,13 +189,15 @@ hdd_transfer:
     mov [hdd_lba_lo],ax
     mov [hdd_lba_hi],dx
 
-    mov ax,cs
+    mov ax,[hdd_dma_seg]
     mov bx,16
     mul bx
-    add ax,fdc2d_buffer
+    add ax,[hdd_dma_off]
     adc dx,0
-    cmp ax,0xff00
-    jbe .dma_low_ok
+    mov bx,[hdd_count]
+    dec bx
+    add bx,ax
+    jnc .dma_low_ok
     jmp .bad
 .dma_low_ok:
     cmp dx,15
@@ -206,9 +236,10 @@ hdd_transfer:
     mov al,ah
     out dx,al
     mov dx,0x15             ; DMA2 count
-    mov al,0xff
+    mov ax,[hdd_count]
+    dec ax
     out dx,al
-    xor al,al
+    mov al,ah
     out dx,al
     mov dx,0x22             ; DMA2 bank
     mov ax,di
@@ -251,8 +282,8 @@ hdd_transfer:
     out dx,al               ; LBA bits 15..8
     mov ax,[hdd_lba_lo]
     out dx,al               ; LBA bits 7..0
-    mov al,1
-    out dx,al               ; transfer 256 bytes
+    mov al,[hdd_count+1]
+    out dx,al               ; transfer length high byte
     xor al,al
     out dx,al
 
@@ -288,6 +319,9 @@ hdd_transfer:
 hdd_cylinders dw 0
 hdd_total_tracks dw 0
 hdd_heads db 0
+hdd_count dw 0
+hdd_dma_seg dw 0
+hdd_dma_off dw 0
 hdd_rw db 0
 hdd_attempts db 0
 hdd_lba_lo dw 0
