@@ -53,6 +53,20 @@ make boot-2hd
 
 2Dは40シリンダ、2ヘッド、16セクタ／トラック、256バイト／セクタ（320 KiB）です。2HDは77シリンダ、2ヘッド、26セクタ／トラックで、先頭の面トラックのみ128バイトFM、その他は256バイトMFMです。2HDのRAWは各物理セクタのデータをパディングなしで連結した1,021,696バイトの形式です。cpmtoolsでは付属のdiskdefs（offset 23296）を使用してください。旧256バイトスロット形式のRAWとは互換性がないため、旧イメージはD88から再変換するか、必要なファイルを退避してから再生成してください。起動用にはセクタ情報を保持するD88を推奨します。
 
+### シングルセクタDMA互換版
+
+通常版は `MULTI_SECTOR=1`（既定）で、IPL・CBIOSのFD書き戻し・FORMAT /Sのマルチセクタ転送を使用します。旧エミュレータ向けには、同じソースからシングルセクタDMA版を生成できます。
+
+```sh
+make MULTI_SECTOR=0 boot-2d boot-2hd
+# 同等のショートカット
+make boot-compat
+# 両構成の静的・構造テスト
+make test-variants
+```
+
+互換版のD88/RAWは `build/compat/fm11_cpm86_2d_compat.{d88,raw}` と `build/compat/fm11_cpm86_2hd_compat.{d88,raw}` です。中間生成物とFORMAT.CMD用IPLテンプレートも分離するため、通常版との切替にcleanは不要です。トラックキャッシュ、HDDの転送方式、FDC WRITE TRACKによる物理フォーマットは変更しません。互換版のFORMAT.CMDは同じ構成のIPLを収録します。
+
 `make` 単独では起動ディスクは生成されません。
 
 ## 起動用HDDイメージの作成
