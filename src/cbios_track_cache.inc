@@ -324,6 +324,9 @@ cache_disk_run:
     mov dx,32
     cmp byte [cur_disk],8
     je .scan
+%if !MULTI_SECTOR
+    jmp .scanned            ; floppy: one physical sector per write
+%endif
     mov dx,16
     cmp byte [cur_disk],4
     jb .scan
