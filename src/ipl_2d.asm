@@ -68,14 +68,23 @@ boot:
     xor di,di                 ; head
     mov si,3                  ; physical sector 3, after 512-byte IPL
 .loop:
-    call read256
+    ; Determine bytes to end of this side-track, then clip to image end.
+    mov ax,17
+    sub ax,si
+    mov cl,8
+    shl ax,cl
+    mov cx,0x7E00
+    sub cx,bx
+    cmp ax,cx
+    jbe .count_ready
+    mov ax,cx
+.count_ready:
+    mov [cs:transfer_bytes],ax
+    call read_run
     jc halt
-    add bx,256
-    cmp bx,0x7E00             ; 62 sectors, 04000h..07DFFh
+    add bx,[cs:transfer_bytes]
+    cmp bx,0x7E00
     je loaded
-    inc si
-    cmp si,17
-    jb .loop
     mov si,1
     inc di
     cmp di,2
@@ -100,7 +109,7 @@ halt:
 ; BX=DMA destination (bank 0); BP=cylinder; DI=head; SI=sector.
 ; Preserves BX/BP/DI/SI, clobbers AX/CX/DX.
 ; Return CF=0 only when FDC succeeded and DMA terminal count asserted.
-read256:
+read_run:
     mov dx,DMA_MASK
     mov al,4
     out dx,al
@@ -117,10 +126,12 @@ read256:
     mov al,ah
     out dx,al
     mov dx,DMA_COUNT
-    mov al,0xFF
+    mov ax,[cs:transfer_bytes]
+    dec ax
+    out dx,al
+    mov al,ah
     out dx,al
     xor al,al
-    out dx,al
     mov dx,DMA_BANK
     out dx,al
     mov dx,DMA_MODE
@@ -138,17 +149,28 @@ read256:
     xor al,al
     out dx,al                 ; unmask DMA CH0
     mov dx,FDC_CMD
-    mov al,0x80
-    out dx,al                 ; FDC READ
-    mov cx,0xFFFF
+    mov al,0x90
+    out dx,al                 ; FDC READ MULTIPLE
+    push si
+    mov si,8
+.poll_again:
+    mov cx,0xffff
 .poll:
     in al,dx
     test al,0x10
-    jnz .bad
+    jnz .poll_bad
     test al,3                 ; BUSY or DRQ
-    jz .complete
+    jz .poll_complete
     loop .poll
+    dec si
+    jnz .poll_again
+.poll_bad:
+    pop si
+    mov al,0xd0
+    out dx,al
     jmp .bad
+.poll_complete:
+    pop si
 .complete:
     or al,al
     jnz .bad
@@ -224,6 +246,7 @@ wait_type1_idle:
 .done:
     ret
 
+transfer_bytes dw 0
 physical_cyl db 0xff
 
 times 0x200-($-$$) db 0
