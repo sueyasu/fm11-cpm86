@@ -27,6 +27,13 @@ BIOS_SIZE    equ 0x1900
 %define CONSOLE_LOCAL 1
 %endif
 %endif
+%ifndef CONSOLE_IRQ
+%ifdef CBIOS_SELFTEST
+%define CONSOLE_IRQ 0
+%else
+%define CONSOLE_IRQ 1
+%endif
+%endif
 BIOS_WORK    equ 0x3E00
 BIOS_STACK   equ BIOS_WORK+0x0200 ; 0400h:4000h ends below TPA 0800h
 BDOS_INT     equ 0x00E0
@@ -122,6 +129,9 @@ INIT:
     call local_putc
     mov al,0x0b            ; native home
     call local_putc
+%endif
+%if CONSOLE_IRQ
+    call local_irq_init
 %endif
     sti
     call print_startup

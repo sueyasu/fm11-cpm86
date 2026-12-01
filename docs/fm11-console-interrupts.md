@@ -206,3 +206,21 @@ and warm boot, mask restoration, BREAK, serial/console coexistence,
 pending events on mode changes and overflow before making IRQ mode
 the default. The proprietary Japanese CP/M-86 ISR is evidence for the
 interface, not code to copy into this CBIOS.
+
+## OPT-4A implementation
+
+Normal CBIOS builds install IRQ3 at INT 0Bh, using the boot ROM's PIC
+base 08h. The handler acknowledges SUB EVENT before specific EOI and
+queues up to 31 cooked bytes in BIOS_WORK (35 bytes reserved, 477 bytes
+remain below the stack top). CONST does not consume a guest character;
+CRT CONIN waits using CLI, an empty recheck, STI/HLT, and restores FLAGS.
+UC1 still polls USART status; TTY/BAT retain the serial implementation.
+Notification is enabled at cold boot, including serial-default builds,
+and remains enabled during IOBYTE changes and WBOOT. No simultaneous
+INKEY2 polling is performed in notification mode. CONSOLE_IRQ=0 retains
+the original polling path (also the default for CBIOS_SELFTEST).
+Native cooked cursor codes 1Eh/1Fh/1Dh/1Ch are translated to ANSI arrows;
+literal control characters with those codes cannot be distinguished.
+Extended PF events are acknowledged but ignored. BREAK on FD04 is not
+a separate enabled input path. Actual ROM behavior, interrupt latency,
+stack depth and CPU usage require runtime verification.
