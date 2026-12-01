@@ -26,6 +26,7 @@ MODE_DATA      equ     0
 MODE_SYSTEM    equ     1
 MODE_LOW       equ     2
 RES_SECTORS    equ     62
+FMT_MULTI      equ     1       ; host build may select single-sector DMA
 FMT_FILL       equ     0e5h
 FMT_TRACK2D    equ     6400
 FMT_TRACK2HD   equ     10900
@@ -796,6 +797,31 @@ is_template:
         cld
         rep     movsw
         pop     es
+        mov     al,FMT_MULTI
+        or      al,al
+        jnz     is_multi_ipl
+        mov     Word Ptr image_offset,0
+is_single_ipl:
+        mov     ax,Word Ptr track_ptr
+        add     ax,Word Ptr image_offset
+        mov     Word Ptr dma_ptr,ax
+        mov     ax,256
+        cmp     Byte Ptr io_channel,0
+        je      is_single_size
+        mov     ax,128
+is_single_size:
+        mov     Word Ptr dma_length,ax
+        mov     Byte Ptr dma_command,0a0h
+        mov     Byte Ptr dma_write,1
+        call    physical_dma_transfer
+        jc      is_fail
+        mov     ax,Word Ptr dma_length
+        add     Word Ptr image_offset,ax
+        call    advance_sector
+        dec     Word Ptr remaining
+        jnz     is_single_ipl
+        jmp     is_written
+is_multi_ipl:
         mov     ax,Word Ptr track_ptr
         mov     Word Ptr dma_ptr,ax
         mov     Word Ptr dma_length,512
@@ -835,13 +861,22 @@ rr_loop:
         jbe     rr_count
         mov     ax,Word Ptr remaining
 rr_count:
+        mov     dx,FMT_MULTI
+        or      dx,dx
+        jnz     rr_count_ready
+        mov     ax,1
+rr_count_ready:
         mov     Word Ptr run_count,ax
         mov     ah,al
         xor     al,al
         mov     Word Ptr dma_length,ax
         mov     ax,Word Ptr track_ptr
         mov     Word Ptr dma_ptr,ax
+        mov     Byte Ptr dma_command,080h
+        cmp     Word Ptr run_count,1
+        je      rr_read_cmd
         mov     Byte Ptr dma_command,090h
+rr_read_cmd:
         mov     Byte Ptr dma_write,0
         cmp     Byte Ptr run_mode,1
         jne     rr_transfer
@@ -856,7 +891,11 @@ rr_count:
         cld
         rep     movsw
         pop     es
+        mov     Byte Ptr dma_command,0a0h
+        cmp     Word Ptr run_count,1
+        je      rr_write_cmd
         mov     Byte Ptr dma_command,0b0h
+rr_write_cmd:
         mov     Byte Ptr dma_write,1
 rr_transfer:
         call    physical_dma_transfer
