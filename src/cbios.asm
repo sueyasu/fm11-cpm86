@@ -36,6 +36,8 @@ BIOS_SIZE    equ 0x1900
 %endif
 BIOS_WORK    equ 0x3E00
 BIOS_STACK   equ BIOS_WORK+0x0200 ; 0400h:4000h ends below TPA 0800h
+; 3E00..3EFF DMA scratch; 3F00..3F22 IRQ FIFO/state;
+; 3F23..3FFF available for the cold-start stack (221 bytes).
 BDOS_INT     equ 0x00E0
 BDOS_OFFSET  equ 0x0B06
 
@@ -1049,7 +1051,8 @@ fdc_run_bank db 0
 fdc_channel db 0
 fdc_attempts db 0
 fdc_cylinder: times 8 db 0xff ; A:..H: unknown until RESTORE
-fdc2d_buffer: times 256 db 0
+; The bounce buffer is scratch RAM, not initialized resident data.
+fdc2d_buffer equ BIOS_WORK
 
 ; Eight physical drives: A:..D: 2D/CH0, E:..H: 2HD/CH1.
 ; Every DPH has private CSV/ALV, using a shared 128-byte directory buffer.

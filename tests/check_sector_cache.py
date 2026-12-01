@@ -54,7 +54,8 @@ assert "call cache_flush_window" in cache.split("cache_select:",1)[1]
 assert "jc .failure" in cache.split("cache_select:",1)[1]
 assert "call cache_flush_all" in bios.split("WBOOT:",1)[1]
 assert "call cache_flush_all" in bios.split("SELDSK:",1)[1]
-assert "fdc2d_buffer: times 256 db 0" in bios
+assert "fdc2d_buffer equ BIOS_WORK" in bios
+assert "BIOS_STACK   equ BIOS_WORK+0x0200" in bios
 assert "times BIOS_SIZE - ($ - bios_start) db 0" in bios
 assert "cache_phys_reads" in test
 assert "cache_phys_writes" in test

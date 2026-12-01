@@ -309,10 +309,10 @@ local_seq_second  db 0
 %if CONSOLE_IRQ
 ; The boot ROM initializes PIC base 08h, single 8259 at ports 00/01.
 ; Reserve 35 bytes of the BIOS work area, not the on-disk CBIOS.
-local_irq_fifo equ BIOS_WORK
-local_irq_head equ BIOS_WORK+32
-local_irq_tail equ BIOS_WORK+33
-local_irq_enabled equ BIOS_WORK+34
+local_irq_fifo equ BIOS_WORK+256
+local_irq_head equ local_irq_fifo+32
+local_irq_tail equ local_irq_fifo+33
+local_irq_enabled equ local_irq_fifo+34
 
 local_irq_init:
     push ax

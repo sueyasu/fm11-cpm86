@@ -211,8 +211,10 @@ interface, not code to copy into this CBIOS.
 
 Normal CBIOS builds install IRQ3 at INT 0Bh, using the boot ROM's PIC
 base 08h. The handler acknowledges SUB EVENT before specific EOI and
-queues up to 31 cooked bytes in BIOS_WORK (35 bytes reserved, 477 bytes
-remain below the stack top). CONST does not consume a guest character;
+queues up to 31 cooked bytes in BIOS_WORK+256. The first 256 bytes
+of BIOS_WORK are the shared disk DMA scratch buffer; 35 bytes hold
+FIFO/state and 221 bytes remain below the cold-start stack top.
+The resident binary, fixed API offsets and TPA start are unchanged. CONST does not consume a guest character;
 CRT CONIN waits using CLI, an empty recheck, STI/HLT, and restores FLAGS.
 UC1 still polls USART status; TTY/BAT retain the serial implementation.
 Notification is enabled at cold boot, including serial-default builds,
