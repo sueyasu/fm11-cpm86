@@ -1042,6 +1042,9 @@ fdc_forget_all:
     ret
 
 %include "src/cbios_hdd.inc"
+%ifndef MULTI_SECTOR
+%define MULTI_SECTOR 1
+%endif
 %include "src/cbios_track_cache.inc"
 
 ; DMA bounce buffer, never exposed as a logical CP/M record.
