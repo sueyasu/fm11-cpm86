@@ -22,6 +22,10 @@ HDDの論理フォーマットは予約シリンダとディレクトリを初�
 
 ### FORMAT.CMDの作成
 
+Linux上で `make format-cmd` を実行すると、NASMとPythonで `build/FORMAT.CMD` を生成します。`make boot-2d`、`make boot-2hd`、`make boot-hdd` では自動的に再生成・同梱されます。外部の旧FORMAT.CMDは同梱対象から除外します。
+
+従来のASM86/GENCMDを使う方法も以下の通り利用できます。
+
 Linux上でリポジトリのルートから次のコマンドを実行し、IPLのインクルードファイルを作成します。
 
 ```sh

@@ -450,6 +450,9 @@ sr_floppy_source:
         mov     Byte Ptr io_drive,al
         call    set_geometry
         call    position_resident
+        call    choose_track_buffer
+        mov     Byte Ptr run_mode,0
+        jmp     resident_runs
 sr_positioned:
         mov     Word Ptr image_offset,0
         mov     Word Ptr remaining,RES_SECTORS
@@ -774,100 +777,39 @@ install_system:
         mov     al,Byte Ptr target_drive
         mov     Byte Ptr io_drive,al
         call    set_geometry
+        call    choose_track_buffer
         mov     Byte Ptr io_cyl,0
         mov     Byte Ptr io_head,0
         mov     Byte Ptr io_sector,1
-        mov     Word Ptr image_offset,0
         mov     Word Ptr remaining,2
+        mov     si,offset fdipl2d_template
         cmp     Byte Ptr io_channel,0
-        jne     FDF_SKIP_045
-        jmp     is_ipl_loop
-FDF_SKIP_045:
+        je      is_template
         mov     Word Ptr remaining,4
-is_ipl_loop:
-        push    cx
-        push    si
-        push    di
+        mov     si,offset fdipl2hd_template
+is_template:
         push    es
         push    ds
         pop     es
-        mov     di,offset sectorbuf
-        mov     si,offset fdipl2d_template
-        mov     cx,128
-        cmp     Byte Ptr io_channel,0
-        jne     FDF_SKIP_046
-        jmp     is_copy_ipl
-FDF_SKIP_046:
-        mov     si,offset fdipl2hd_template
-        mov     cx,64
-is_copy_ipl:
-        add     si,Word Ptr image_offset
+        mov     di,Word Ptr track_ptr
+        mov     cx,256
         cld
         rep     movsw
         pop     es
-        pop     di
-        pop     si
-        pop     cx
-        mov     Word Ptr io_size,256
-        cmp     Byte Ptr io_channel,0
-        jne     FDF_SKIP_047
-        jmp     is_write_ipl
-FDF_SKIP_047:
-        mov     Word Ptr io_size,128
-is_write_ipl:
-        mov     Byte Ptr io_write,1
-        call    disk_transfer
-        jnc     FDF_SKIP_048
+        mov     ax,Word Ptr track_ptr
+        mov     Word Ptr dma_ptr,ax
+        mov     Word Ptr dma_length,512
+        mov     Byte Ptr dma_command,0b0h
+        mov     Byte Ptr dma_write,1
+        call    physical_dma_transfer
+        jnc     is_written
         jmp     is_fail
-FDF_SKIP_048:
-        mov     ax,Word Ptr io_size
-        add     Word Ptr image_offset,ax
-        call    advance_sector
-        dec     Word Ptr remaining
-        jz     FDF_SKIP_049
-        jmp     is_ipl_loop
-FDF_SKIP_049:
-
+is_written:
         call    position_resident
-        mov     Word Ptr image_offset,0
-        mov     Word Ptr remaining,RES_SECTORS
-is_resident_loop:
-        call    prepare_resident_sector
-        mov     Word Ptr io_size,256
-        mov     Byte Ptr io_write,1
-        call    disk_transfer
-        jnc     FDF_SKIP_050
-        jmp     is_fail
-FDF_SKIP_050:
-        add     Word Ptr image_offset,256
-        call    advance_sector
-        dec     Word Ptr remaining
-        jz     FDF_SKIP_051
-        jmp     is_resident_loop
-FDF_SKIP_051:
-        clc
-        ret
+        mov     Byte Ptr run_mode,1
+        jmp     resident_runs
 is_fail:
         stc
-        ret
-
-prepare_resident_sector:
-        push    cx
-        push    si
-        push    di
-        push    es
-        push    ds
-        pop     es
-        mov     si,offset system_image
-        add     si,Word Ptr image_offset
-        mov     di,offset sectorbuf
-        mov     cx,128
-        cld
-        rep     movsw
-        pop     es
-        pop     di
-        pop     si
-        pop     cx
         ret
 
 verify_system:
@@ -875,43 +817,91 @@ verify_system:
         mov     Byte Ptr io_drive,al
         call    set_geometry
         call    position_resident
+        call    choose_track_buffer
+        mov     Byte Ptr run_mode,2
+        jmp     resident_runs
+
+; Run mode: 0 save source, 1 install, 2 compare read-back.
+; All resident sectors are 256 bytes. Clip at side-track and image end.
+resident_runs:
         mov     Word Ptr image_offset,0
         mov     Word Ptr remaining,RES_SECTORS
-vs_loop:
-        mov     Word Ptr io_size,256
-        mov     Byte Ptr io_write,0
-        call    disk_transfer
-        jnc     FDF_SKIP_052
-        jmp     vs_fail
-FDF_SKIP_052:
-        push    cx
-        push    si
-        push    di
+rr_loop:
+        xor     ax,ax
+        mov     al,Byte Ptr sectors_per_side
+        sub     al,Byte Ptr io_sector
+        inc     ax
+        cmp     ax,Word Ptr remaining
+        jbe     rr_count
+        mov     ax,Word Ptr remaining
+rr_count:
+        mov     Word Ptr run_count,ax
+        mov     ah,al
+        xor     al,al
+        mov     Word Ptr dma_length,ax
+        mov     ax,Word Ptr track_ptr
+        mov     Word Ptr dma_ptr,ax
+        mov     Byte Ptr dma_command,090h
+        mov     Byte Ptr dma_write,0
+        cmp     Byte Ptr run_mode,1
+        jne     rr_transfer
         push    es
         push    ds
         pop     es
         mov     si,offset system_image
         add     si,Word Ptr image_offset
-        mov     di,offset sectorbuf
-        mov     cx,256
+        mov     di,Word Ptr track_ptr
+        mov     cx,Word Ptr dma_length
+        shr     cx,1
         cld
+        rep     movsw
+        pop     es
+        mov     Byte Ptr dma_command,0b0h
+        mov     Byte Ptr dma_write,1
+rr_transfer:
+        call    physical_dma_transfer
+        jnc     rr_transferred
+        jmp     rr_fail
+rr_transferred:
+        cmp     Byte Ptr run_mode,1
+        je      rr_advance
+        push    es
+        push    ds
+        pop     es
+        mov     si,Word Ptr track_ptr
+        mov     di,offset system_image
+        add     di,Word Ptr image_offset
+        mov     cx,Word Ptr dma_length
+        cld
+        cmp     Byte Ptr run_mode,2
+        je      rr_compare
+        rep     movsb
+        pop     es
+        jmp     rr_advance
+rr_compare:
         repe    cmpsb
         pop     es
-        pop     di
-        pop     si
-        pop     cx
-        je     FDF_SKIP_053
-        jmp     vs_fail
-FDF_SKIP_053:
-        add     Word Ptr image_offset,256
+        je      rr_advance
+        jmp     rr_fail
+rr_advance:
+        mov     ax,Word Ptr dma_length
+        add     Word Ptr image_offset,ax
+        mov     cx,Word Ptr run_count
+        sub     Word Ptr remaining,cx
+        jz      rr_done
+rr_step:
         call    advance_sector
-        dec     Word Ptr remaining
-        jz     FDF_SKIP_054
-        jmp     vs_loop
-FDF_SKIP_054:
+        loop    rr_step
+        jmp     rr_loop
+rr_done:
+        cmp     Byte Ptr run_mode,0
+        jne     rr_success
+        cmp     Byte Ptr system_image+02500h,0e9h
+        jne     rr_fail
+rr_success:
         clc
         ret
-vs_fail:
+rr_fail:
         stc
         ret
 
@@ -1051,6 +1041,8 @@ dt_command:
         mov     al,Byte Ptr dma_command
 dt_start:
         out     dx,al
+        mov     bp,8
+dt_poll_again:
         mov     cx,0ffffh
 dt_poll:
         in      al,dx
@@ -1063,6 +1055,10 @@ FDF_SKIP_065:
         jmp     dt_check
 FDF_SKIP_066:
         loop    dt_poll
+        dec     bp
+        jnz     dt_poll_again
+        mov     al,0d0h
+        out     dx,al
         jmp     dt_fail
 dt_check:
         or      al,al
@@ -1738,6 +1734,8 @@ io_write        db      0
 io_size         dw      256
 image_offset    dw      0
 remaining       dw      0
+run_count       dw      0
+run_mode        db      0
 dma_ptr         dw      0
 dma_length      dw      0
 dma_command     db      0
