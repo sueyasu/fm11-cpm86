@@ -1,13 +1,34 @@
 SHELL := /bin/sh
+.DEFAULT_GOAL := all
 NASM ?= nasm
 PYTHON ?= python3
+MULTI_SECTOR ?= 1
+ifeq ($(MULTI_SECTOR),1)
 BUILD := build
+IPL_INC_DIR := command
+FD_SUFFIX :=
+else ifeq ($(MULTI_SECTOR),0)
+BUILD := build/compat
+IPL_INC_DIR := $(BUILD)
+FD_SUFFIX := _compat
+else
+$(error MULTI_SECTOR must be 0 or 1)
+endif
+NASM_FLAGS := -DMULTI_SECTOR=$(MULTI_SECTOR)
 CPM86_CORE ?= external/system/cpm86_core.bin
 # Import all CP/M-compatible 8.3 files (CMD/A86/INC/TXT/etc.).
 # README.md is host-only documentation; CP/M 8.3 names are validated by
 # both image builders before a disk image is written.
 EXTERNAL_FILES := $(filter-out external/commands/README.md external/commands/FORMAT.CMD external/commands/format.cmd,$(sort $(wildcard external/commands/*)))
 IMAGE_FILES := $(EXTERNAL_FILES) $(BUILD)/FORMAT.CMD
+
+.PHONY: boot-compat test-variants
+boot-compat:
+	$(MAKE) MULTI_SECTOR=0 boot-2d boot-2hd
+
+test-variants:
+	$(MAKE) MULTI_SECTOR=1 test
+	$(MAKE) MULTI_SECTOR=0 test
 
 .PHONY: all check-tools check-core bios rom diag cbios-diag boot boot-d88 boot-2d boot-2hd boot-hdd hddipl-inc format-inc format-cmd selftest check test clean
 all: bios rom check
@@ -20,16 +41,16 @@ $(BUILD):
 	mkdir -p $@
 
 $(BUILD)/cbios.bin: src/cbios.asm src/cbios_local_console.inc src/cbios_ansi.inc src/cbios_hdd.inc src/cbios_track_cache.inc | $(BUILD)
-	$(NASM) -f bin $< -o $@
+	$(NASM) $(NASM_FLAGS) -f bin $< -o $@
 
 # The 2HD bootable image starts at logical E:, while the 2D image starts at A:.
 $(BUILD)/cbios_2hd.bin: src/cbios.asm src/cbios_local_console.inc src/cbios_ansi.inc src/cbios_hdd.inc src/cbios_track_cache.inc | $(BUILD)
-	$(NASM) -f bin -DBOOT_DRIVE=4 $< -o $@
+	$(NASM) $(NASM_FLAGS) -f bin -DBOOT_DRIVE=4 $< -o $@
 
 # Link the self-test into the CCP/BDOS-sized core region. Keep the
 # actual CBIOS at exactly 0x1900 bytes, preserving the normal IPL layout.
 $(BUILD)/cbios_selftest_resident.bin: src/cbios_selftest_resident.asm src/cbios.asm src/cbios_local_console.inc src/cbios_ansi.inc src/cbios_hdd.inc src/cbios_track_cache.inc src/cbios_selftest.inc | $(BUILD)
-	$(NASM) -f bin $< -o $@
+	$(NASM) $(NASM_FLAGS) -f bin $< -o $@
 
 $(BUILD)/cbios_selftest_core.bin $(BUILD)/cbios_selftest.bin &: $(BUILD)/cbios_selftest_resident.bin tests/split_selftest_resident.py
 	$(PYTHON) tests/split_selftest_resident.py $(BUILD)/cbios_selftest_resident.bin $(BUILD)/cbios_selftest_core.bin $(BUILD)/cbios_selftest.bin
@@ -37,36 +58,36 @@ $(BUILD)/cbios_selftest_core.bin $(BUILD)/cbios_selftest.bin &: $(BUILD)/cbios_s
 # Alternate serial-console binaries, useful for existing PTY workflows.
 # The on-disk resident layout and boot-drive patch offset stay unchanged.
 $(BUILD)/cbios_serial.bin: src/cbios.asm src/cbios_local_console.inc src/cbios_ansi.inc src/cbios_hdd.inc src/cbios_track_cache.inc | $(BUILD)
-	$(NASM) -f bin -DCONSOLE_LOCAL=0 $< -o $@
+	$(NASM) $(NASM_FLAGS) -f bin -DCONSOLE_LOCAL=0 $< -o $@
 
 $(BUILD)/bootrom.bin: src/bootrom.asm | $(BUILD)
-	$(NASM) -f bin $< -o $@
+	$(NASM) $(NASM_FLAGS) -f bin $< -o $@
 
 # 512-byte disk IPL, distinct from the 4-KiB reset ROM.
 $(BUILD)/ipl_2d.bin: src/ipl_2d.asm | $(BUILD)
-	$(NASM) -f bin $< -o $@
+	$(NASM) $(NASM_FLAGS) -f bin $< -o $@
 
 $(BUILD)/ipl_2hd.bin: src/ipl_2hd.asm | $(BUILD)
-	$(NASM) -f bin $< -o $@
+	$(NASM) $(NASM_FLAGS) -f bin $< -o $@
 
 # CP/M-86 ASM86 includes: generated from the exact disk IPL binaries.
 # These files are consumed by command/FORMAT.A86 under CP/M-86.
-command/FDIPL2D.INC: $(BUILD)/ipl_2d.bin command/bin2a86.py
+$(IPL_INC_DIR)/FDIPL2D.INC: $(BUILD)/ipl_2d.bin command/bin2a86.py
 	$(PYTHON) command/bin2a86.py $< $@ --label fdipl2d_template --expect-size 512
 
-command/FDIPL2HD.INC: $(BUILD)/ipl_2hd.bin command/bin2a86.py
+$(IPL_INC_DIR)/FDIPL2HD.INC: $(BUILD)/ipl_2hd.bin command/bin2a86.py
 	$(PYTHON) command/bin2a86.py $< $@ --label fdipl2hd_template --expect-size 512
 
-command/HDIPL.INC: $(BUILD)/ipl_hdd.bin command/bin2a86.py
+$(IPL_INC_DIR)/HDIPL.INC: $(BUILD)/ipl_hdd.bin command/bin2a86.py
 	$(PYTHON) command/bin2a86.py $< $@ --label hdipl_template --expect-size 512
 
-hddipl-inc: command/HDIPL.INC
+hddipl-inc: $(IPL_INC_DIR)/HDIPL.INC
 
 # ASM86 FORMAT.A86 requires all three disk IPL include files.
-format-inc: command/FDIPL2D.INC command/FDIPL2HD.INC command/HDIPL.INC
+format-inc: $(IPL_INC_DIR)/FDIPL2D.INC $(IPL_INC_DIR)/FDIPL2HD.INC $(IPL_INC_DIR)/HDIPL.INC
 
-$(BUILD)/FORMAT.CMD: command/FORMAT.A86 command/a86cmd.py command/FDIPL2D.INC command/FDIPL2HD.INC command/HDIPL.INC | $(BUILD)
-	$(PYTHON) command/a86cmd.py --nasm $(NASM) $< $@
+$(BUILD)/FORMAT.CMD: command/FORMAT.A86 command/a86cmd.py $(IPL_INC_DIR)/FDIPL2D.INC $(IPL_INC_DIR)/FDIPL2HD.INC $(IPL_INC_DIR)/HDIPL.INC | $(BUILD)
+	$(PYTHON) command/a86cmd.py --nasm $(NASM) --multi-sector $(MULTI_SECTOR) --include-dir $(IPL_INC_DIR) $< $@
 
 format-cmd: $(BUILD)/FORMAT.CMD
 
@@ -78,27 +99,27 @@ $(BUILD)/fm11_cpm86_2d_stage.img: $(BUILD)/cbios.bin tests/build_boot_2d.py $(CP
 boot: boot-2d
 boot-d88: boot-2d
 
-$(BUILD)/fm11_cpm86_2d.d88 $(BUILD)/fm11_cpm86_2d.raw &: $(BUILD)/fm11_cpm86_2d_stage.img $(BUILD)/ipl_2d.bin tests/build_boot_d88.py | $(BUILD)
+$(BUILD)/fm11_cpm86_2d$(FD_SUFFIX).d88 $(BUILD)/fm11_cpm86_2d$(FD_SUFFIX).raw &: $(BUILD)/fm11_cpm86_2d_stage.img $(BUILD)/ipl_2d.bin tests/build_boot_d88.py | $(BUILD)
 	$(PYTHON) tests/build_boot_d88.py --raw $(BUILD)/fm11_cpm86_2d_stage.img \
-		--ipl $(BUILD)/ipl_2d.bin --raw-output $(BUILD)/fm11_cpm86_2d.raw \
-		--output $(BUILD)/fm11_cpm86_2d.d88
+		--ipl $(BUILD)/ipl_2d.bin --raw-output $(BUILD)/fm11_cpm86_2d$(FD_SUFFIX).raw \
+		--output $(BUILD)/fm11_cpm86_2d$(FD_SUFFIX).d88
 
-boot-2d: check-core $(BUILD)/fm11_cpm86_2d.d88 $(BUILD)/fm11_cpm86_2d.raw
+boot-2d: check-core $(BUILD)/fm11_cpm86_2d$(FD_SUFFIX).d88 $(BUILD)/fm11_cpm86_2d$(FD_SUFFIX).raw
 	$(PYTHON) tests/check_boot_d88.py $(BUILD)/fm11_cpm86_2d_stage.img \
-		$(BUILD)/ipl_2d.bin $(BUILD)/fm11_cpm86_2d.d88 \
-		$(BUILD)/fm11_cpm86_2d.raw
+		$(BUILD)/ipl_2d.bin $(BUILD)/fm11_cpm86_2d$(FD_SUFFIX).d88 \
+		$(BUILD)/fm11_cpm86_2d$(FD_SUFFIX).raw
 
 
 # Native FM-11 2HD: mixed 128-byte FM boot track / 256-byte MFM tracks.
 # The 2HD resident is built separately with cold-start drive E:.
-$(BUILD)/fm11_cpm86_2hd.d88 $(BUILD)/fm11_cpm86_2hd.raw &: $(BUILD)/cbios_2hd.bin $(BUILD)/ipl_2hd.bin tests/build_boot_2hd.py tests/build_boot_2d.py $(CPM86_CORE) $(IMAGE_FILES) | $(BUILD)
+$(BUILD)/fm11_cpm86_2hd$(FD_SUFFIX).d88 $(BUILD)/fm11_cpm86_2hd$(FD_SUFFIX).raw &: $(BUILD)/cbios_2hd.bin $(BUILD)/ipl_2hd.bin tests/build_boot_2hd.py tests/build_boot_2d.py $(CPM86_CORE) $(IMAGE_FILES) | $(BUILD)
 	$(PYTHON) tests/build_boot_2hd.py --core $(CPM86_CORE) --cbios $(BUILD)/cbios_2hd.bin \
 		--ipl $(BUILD)/ipl_2hd.bin $(foreach f,$(IMAGE_FILES),--file $(f)) \
-		--raw-output $(BUILD)/fm11_cpm86_2hd.raw --output $(BUILD)/fm11_cpm86_2hd.d88
+		--raw-output $(BUILD)/fm11_cpm86_2hd$(FD_SUFFIX).raw --output $(BUILD)/fm11_cpm86_2hd$(FD_SUFFIX).d88
 
-boot-2hd: check-core $(BUILD)/fm11_cpm86_2hd.d88 $(BUILD)/fm11_cpm86_2hd.raw
+boot-2hd: check-core $(BUILD)/fm11_cpm86_2hd$(FD_SUFFIX).d88 $(BUILD)/fm11_cpm86_2hd$(FD_SUFFIX).raw
 	$(PYTHON) tests/check_boot_2hd.py $(BUILD)/ipl_2hd.bin $(BUILD)/cbios_2hd.bin \
-		$(BUILD)/fm11_cpm86_2hd.raw $(BUILD)/fm11_cpm86_2hd.d88
+		$(BUILD)/fm11_cpm86_2hd$(FD_SUFFIX).raw $(BUILD)/fm11_cpm86_2hd$(FD_SUFFIX).d88
 
 
 # FM-11 MDC whole-HDD CP/M-86 I: (no partition table).
@@ -112,10 +133,10 @@ hdd_image_force:
 
 
 $(BUILD)/cbios_hdd.bin: src/cbios.asm src/cbios_local_console.inc src/cbios_ansi.inc src/cbios_hdd.inc src/cbios_track_cache.inc | $(BUILD)
-	$(NASM) -f bin -DBOOT_DRIVE=8 $< -o $@
+	$(NASM) $(NASM_FLAGS) -f bin -DBOOT_DRIVE=8 $< -o $@
 
 $(BUILD)/ipl_hdd.bin: src/ipl_hdd.asm src/hdd_boot_io.inc | $(BUILD)
-	$(NASM) -f bin $< -o $@
+	$(NASM) $(NASM_FLAGS) -f bin $< -o $@
 
 $(BUILD)/fm11_cpm86_boot_hdd.img: hdd_image_force $(BUILD)/cbios_hdd.bin $(BUILD)/ipl_hdd.bin tests/build_boot_hdd.py tests/build_boot_2d.py $(CPM86_CORE) $(IMAGE_FILES) | $(BUILD)
 	$(PYTHON) tests/build_boot_hdd.py --model $(HDD_MODEL) \
@@ -159,10 +180,10 @@ selftest: $(BUILD)/fm11_cpm86_selftest_2d.d88 $(BUILD)/fm11_cpm86_selftest_2d.ra
 	@echo "WARNING: self-test writes/restores the last record; use only this disposable image."
 
 $(BUILD)/fdc2d_diag.bin: src/fdc2d_diag.asm | $(BUILD)
-	$(NASM) -f bin $< -o $@
+	$(NASM) $(NASM_FLAGS) -f bin $< -o $@
 
 $(BUILD)/cbios_diag.bin: src/cbios_diag.asm | $(BUILD)
-	$(NASM) -f bin $< -o $@
+	$(NASM) $(NASM_FLAGS) -f bin $< -o $@
 
 $(BUILD)/cbios_diag_2d.img: $(BUILD)/cbios.bin tests/build_cbios_diag_disk.py | $(BUILD)
 	$(PYTHON) tests/build_cbios_diag_disk.py $(BUILD)/cbios.bin $@
@@ -180,7 +201,7 @@ test: check diag cbios-diag $(BUILD)/ipl_2d.bin $(BUILD)/test_2hd.d88 $(BUILD)/t
 	$(PYTHON) tests/check_format_cmd.py $(BUILD)/FORMAT.CMD $(BUILD)/ipl_2d.bin $(BUILD)/ipl_2hd.bin $(BUILD)/ipl_hdd.bin
 	$(PYTHON) tests/check_boot_2hd.py $(BUILD)/ipl_2hd.bin $(BUILD)/cbios_2hd.bin \
 		$(BUILD)/test_2hd.raw $(BUILD)/test_2hd.d88
-	$(PYTHON) tests/check_fdformat_inc.py $(BUILD)/ipl_2d.bin $(BUILD)/ipl_2hd.bin command/FDIPL2D.INC command/FDIPL2HD.INC
+	$(PYTHON) tests/check_fdformat_inc.py $(BUILD)/ipl_2d.bin $(BUILD)/ipl_2hd.bin $(IPL_INC_DIR)/FDIPL2D.INC $(IPL_INC_DIR)/FDIPL2HD.INC
 	$(PYTHON) tests/check_boot_hdd.py $(BUILD)/ipl_hdd.bin $(BUILD)/cbios_hdd.bin $(BUILD)/test_hdd.img m2230b
 	$(PYTHON) tests/test_boot_hdd_directory.py
 	$(PYTHON) tests/check_format_source.py
