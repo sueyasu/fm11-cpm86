@@ -273,14 +273,7 @@ cache_flush_window:
     mov ax,bx
     shl ax,1
     mov [cur_sector],ax
-    cmp byte [cur_disk],8
-    jne .single
-    call cache_hdd_run
-    jmp .restore
-.single:
-    mov bp,1
-    call cache_copy_out
-    call sector_physical_write
+    call cache_disk_run
 .restore:
     pushf
     mov al,[cache_saved_drive]
@@ -324,15 +317,24 @@ cache_flush_window:
 
 ; SI=window, BX=first dirty sector. Return BP=run length, CF=result.
 ; Cache window is physically contiguous; restrict a run to a 64 KiB
-; DMA bank and a maximum of 16 records. No bounce copy on the HDD path.
-cache_hdd_run:
+; DMA bank and a maximum of 16 records. No bounce copy for direct disk runs.
+cache_disk_run:
     push bx
     mov bp,1
+    mov dx,32
+    cmp byte [cur_disk],8
+    je .scan
+    mov dx,16
+    cmp byte [cur_disk],4
+    jb .scan
+    cmp word [cur_track],0
+    je .scanned
+    mov dx,26
 .scan:
     cmp bp,16
     jae .scanned
     inc bx
-    cmp bx,32
+    cmp bx,dx
     jae .scanned
     call cache_bit
     test [cache_dirty+di],ax
@@ -365,12 +367,57 @@ cache_hdd_run:
     pop ax
     or bp,bp
     jz .bounce
+    cmp byte [cur_disk],8
+    jne .floppy
     push bx
     mov cl,8
     shl bx,cl
     mov cx,bp
     call hdd_write_run
     pop bx
+    ret
+.floppy:
+    ; Keep the single-sector path for the mixed-size boot side-track.
+    cmp byte [cur_disk],4
+    jb .direct
+    cmp word [cur_track],0
+    je .bounce
+.direct:
+    push bx
+    push si
+    mov cx,16
+    mul cx
+    mov cl,8
+    shl bx,cl
+    add ax,bx
+    adc dx,0
+    cmp dx,15
+    ja .bad_address
+    mov [fdc_run_addr],ax
+    mov [fdc_run_bank],dl
+    mov ax,bp
+    mov [fdc_run],al
+    ; cur_track is side-track, cur_sector is a 128-byte record.
+    mov ax,[cur_track]
+    mov dx,ax
+    and dx,1
+    mov dh,dl
+    shr ax,1
+    mov ch,al
+    mov ax,[cur_sector]
+    shr ax,1
+    mov cl,al
+    inc cl
+    mov al,[cur_disk]
+    call fdc_write_run
+    mov byte [fdc_run],0
+    pop si
+    pop bx
+    ret
+.bad_address:
+    pop si
+    pop bx
+    stc
     ret
 .bounce:
     mov bp,1

@@ -672,12 +672,19 @@ dma_seg dw 0
 ; READ/WRITE entries above. Only the selected DMA channel is programmed.
 ; ----------------------------------------------------------------------
 fdc2d_read:
+    mov byte [fdc_run],0
     mov ah,0x44              ; CH0, single, I/O -> memory
     jmp fdc2d_transfer
 
 fdc2d_write:
+    mov byte [fdc_run],0
     mov ah,0x48              ; CH0, single, memory -> I/O
 
+    jmp short fdc2d_transfer
+; AL=drive, CH=cylinder, CL=sector (1-based), DH=head.
+; Cache caller supplies physical DMA bank/offset and run length.
+fdc_write_run:
+    mov ah,0x48
 fdc2d_transfer:
     push ax
     push bx
@@ -750,6 +757,8 @@ fdc2d_transfer:
     jnc .positioned
     ret
 .positioned:
+    cmp byte [fdc_run],0
+    jne .cache_dma
     ; Convert the real-mode CS:offset into an 8237 bank:offset address.
     ; 256-byte transfer must not cross a 64 KiB DMA page boundary.
     mov ax,cs
@@ -764,6 +773,18 @@ fdc2d_transfer:
 .dma_ok:
     mov si,ax                ; 16-bit DMA address
     mov di,dx                ; DMA bank (bits 16..19)
+    mov ax,255
+    jmp short .dma_count_ready
+.cache_dma:
+    mov si,[fdc_run_addr]
+    xor ax,ax
+    mov al,[fdc_run_bank]
+    mov di,ax
+    mov ah,[fdc_run]
+    xor al,al
+    dec ax
+.dma_count_ready:
+    push ax
 
     mov dx,0x1c             ; reset 8237 address/count flip-flop
     xor al,al
@@ -784,9 +805,9 @@ fdc2d_transfer:
     je .count_port
     mov dl,0x13
 .count_port:
-    mov al,0xff
+    pop ax
     out dx,al
-    xor al,al
+    mov al,ah
     out dx,al
 
     mov dx,0x20             ; CH0 bank=20h, CH1 bank=21h
@@ -836,19 +857,35 @@ fdc2d_transfer:
     je .start
     mov al,0xa0
 .start:
+    cmp byte [fdc_run],1
+    jbe .issue_now
+    or al,0x10
+.issue_now:
     out dx,al
 
     ; Poll until FDC no longer indicates a transfer in progress.
     ; Fail closed on controller error and on a bounded poll timeout.
+    push bx
+    mov bx,8
+.poll_again:
     mov cx,0xffff
 .poll:
     in al,dx
     test al,0x10            ; Mini FDC error
-    jnz .fail
+    jnz .poll_failed
     test al,0x03            ; BUSY (bit 0) or DRQ (bit 1)
-    jz .status_done
+    jz .poll_done
     loop .poll
+    dec bx
+    jnz .poll_again
+.poll_failed:
+    pop bx
+    ; Abort incomplete commands before the next retry.
+    mov al,0xd0
+    out dx,al
     jmp .fail
+.poll_done:
+    pop bx
 
 .status_done:
     or al,al                ; success requires status = 0
@@ -996,6 +1033,9 @@ fdc_forget_all:
 %include "src/cbios_track_cache.inc"
 
 ; DMA bounce buffer, never exposed as a logical CP/M record.
+fdc_run db 0
+fdc_run_addr dw 0
+fdc_run_bank db 0
 fdc_channel db 0
 fdc_attempts db 0
 fdc_cylinder: times 8 db 0xff ; A:..H: unknown until RESTORE
