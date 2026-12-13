@@ -121,16 +121,7 @@ INIT:
     mov byte [0x24b7],cl
     ; Resolve the physical floppy unit at runtime. The media base is
     ; patchable on disk; do not specialize this branch at assembly time.
-    cmp cl,8
-    jae .cold_drive_ready       ; HDD remains I:
-    mov dx,0xFD23
-    in al,dx
-    not al
-    and al,3
-    or cl,al
-    mov [cur_disk],cl
-    mov [0x24b7],cl
-.cold_drive_ready:
+    call resolve_boot_drive
 %if CONSOLE_LOCAL
     ; Initialize the native local 80x25 screen for the cold CCP prompt.
     mov byte [local_key_valid],0
@@ -1255,6 +1246,21 @@ times (CACHE_SYNC_OFS - 0x2500) - ($ - bios_start) db 0
     retf
     call CACHE_RESET
     retf
+
+; Use the 32-byte tail after the fixed FAR stubs. This keeps their
+; addresses and the legacy FORMAT /S INIT signature unchanged.
+resolve_boot_drive:
+    cmp cl,8
+    jae .cold_drive_ready       ; HDD remains I:
+    mov dx,0xFD23
+    in al,dx
+    not al
+    and al,3
+    or cl,al
+    mov [cur_disk],cl
+    mov [0x24b7],cl
+.cold_drive_ready:
+    ret
 
 ; Pad the CBIOS itself (not the optional 0x2500-byte preceding core).
 times BIOS_SIZE - ($ - bios_start) db 0

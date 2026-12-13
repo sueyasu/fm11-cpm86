@@ -73,8 +73,11 @@ for filename in sys.argv[1:]:
         assert 0 <= destination < SYNC - BASE, (
             filename, label, destination
         )
-    assert data[RESET - BASE + 4:] == bytes(BIOS_SIZE - (RESET - BASE + 4)), (
-        filename, "unexpected content after ABI stubs"
-    )
+    # The 24-byte cold-drive resolver occupies the previously unused
+    # tail after the fixed ABI stubs; the remaining eight bytes are padding.
+    tail = RESET - BASE + 4
+    assert data[tail:tail+4] == bytes.fromhex("80 f9 08 73"), filename
+    assert data[tail+23] == 0xc3, filename
+    assert data[tail+24:] == bytes(BIOS_SIZE - tail - 24), filename
 
 print("PASS: PC-98-compatible 0400:3DD8/3DDC FAR ABI, DS/CF discipline and FORMAT reset call")

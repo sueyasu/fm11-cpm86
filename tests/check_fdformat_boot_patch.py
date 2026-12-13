@@ -48,7 +48,10 @@ def main():
     runtime_prefix = bytes.fromhex("80 f9 08 73")
     runtime_read = bytes.fromhex("ba 23 fd ec f6 d0 24 03 08 c1")
     for original in originals:
-        runtime = position + 10
+        call = position + 10
+        assert original[call] == 0xe8
+        runtime = call + 3 + int.from_bytes(original[call+1:call+3], "little", signed=True)
+        assert runtime == 0x3de0 - 0x2500
         assert original[runtime:runtime+4] == runtime_prefix
         assert original[runtime+5:runtime+15] == runtime_read
         # JAE must skip the complete floppy-specific update.
@@ -56,6 +59,7 @@ def main():
         assert end == runtime+23
         assert original[runtime+15:runtime+17] == SIGNATURE_PREFIX
         assert original[runtime+19:runtime+23] == SIGNATURE_END
+        assert original[runtime+23] == 0xc3
         for target in (0, 4, 8):
             output = bytearray(original)
             output[position] = target
