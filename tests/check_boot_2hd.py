@@ -29,6 +29,8 @@ def check(ipl_path, bios_path, raw_path, d88_path):
         for path in (ipl_path, bios_path, raw_path, d88_path)
     ]
     assert len(ipl) == 512 and len(bios) == 0x1900
+    assert bytes.fromhex("ba 23 fd ec f6 d0 24 03 2e a2") in ipl
+    assert bytes.fromhex("ba 35 fd 2e a0") in ipl
     assert len(raw) == RAW_BYTES == 1021696
     assert BOOT_SIDE_BYTES == 0x0d00
     assert RESERVED_BYTES == 0x5b00

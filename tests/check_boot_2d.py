@@ -15,6 +15,9 @@ def check(ipl_path, bios_path):
     bios = pathlib.Path(bios_path).read_bytes()
     assert len(ipl) == 512
     assert ipl[0] == 0xEB
+    # Read and decode FD23, then select the stored unit, not drive zero.
+    assert bytes.fromhex("ba 23 fd ec f6 d0 24 03 2e a2") in ipl
+    assert bytes.fromhex("ba 1d fd 2e a0") in ipl
     # The actual disk IPL must issue Type I commands.
     assert bytes.fromhex("b0 0b") in ipl
     assert bytes.fromhex("b0 1b") in ipl

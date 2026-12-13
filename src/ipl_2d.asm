@@ -67,6 +67,12 @@ relocate:
 boot:
     xor ax,ax
     mov ds,ax
+    ; FD23 bits 0..1 are active-low physical boot drive switches.
+    mov dx,0xFD23
+    in al,dx
+    not al
+    and al,3
+    mov [cs:boot_unit],al
     mov bx,0x4000             ; 8237 CH0 physical DMA destination
     xor bp,bp                 ; cylinder
     xor di,di                 ; head
@@ -209,9 +215,9 @@ read_run:
 
 ; The boot ROM loads two 256-byte sectors as one first-stage image.
 position_head:
-    ; Drive 0 is the boot unit. The relocated IPL owns its position byte.
+    ; Keep the ROM-selected physical unit for every read/seek.
     mov dx,FDC_SIDE+1
-    xor al,al
+    mov al,[cs:boot_unit]
     out dx,al
     mov dx,FDC_CMD
     call wait_type1_idle
@@ -265,5 +271,6 @@ wait_type1_idle:
 
 transfer_bytes dw 0
 physical_cyl db 0xff
+boot_unit db 0
 
 times 0x200-($-$$) db 0

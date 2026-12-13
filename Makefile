@@ -58,7 +58,7 @@ $(CBIOS_CONFIG): | $(BUILD)
 $(BUILD)/cbios.bin: src/cbios.asm src/cbios_local_console.inc src/cbios_ansi.inc src/cbios_hdd.inc src/cbios_track_cache.inc $(CBIOS_CONFIG) | $(BUILD)
 	$(NASM) $(CBIOS_FLAGS) -f bin $< -o $@
 
-# The 2HD bootable image starts at logical E:, while the 2D image starts at A:.
+# Media bases: 2HD E:..H:, 2D A:..D:; DIP selects the unit at runtime.
 $(BUILD)/cbios_2hd.bin: src/cbios.asm src/cbios_local_console.inc src/cbios_ansi.inc src/cbios_hdd.inc src/cbios_track_cache.inc $(CBIOS_CONFIG) | $(BUILD)
 	$(NASM) $(CBIOS_FLAGS) -f bin -DBOOT_DRIVE=4 $< -o $@
 

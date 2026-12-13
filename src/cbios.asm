@@ -15,7 +15,7 @@ SER_RX_READY equ 0x02
 SER_TX_READY equ 0x01
 BIOS_SIZE    equ 0x1900
 %ifndef BOOT_DRIVE
-%define BOOT_DRIVE 0             ; 2D=A:, 2HD=E:, HDD=I: (8)
+%define BOOT_DRIVE 0             ; Media base: 2D=0, 2HD=4, HDD=8
 %endif
 ; The boot-time default IOBYTE selects the initial console; after boot,
 ; STAT CON:=TTY:/CRT:/UC1: can change it without rebuilding the BIOS.
@@ -115,10 +115,22 @@ INIT:
     ; Match the CP/M-86 v1.1 cold-start ABI from pc98_cpm86:
     ; BDOS CURDRV resides at offset 24B7h in the common system segment.
     ; The CCP cold entry also expects the boot drive in CL.
-    ; The medium-specific IPL/CBIOS build determines the cold boot drive.
+    ; FORMAT /S patches the media base in this exact legacy signature.
     mov cx,BOOT_DRIVE
     mov byte [cur_disk],cl
     mov byte [0x24b7],cl
+    ; Resolve the physical floppy unit at runtime. The media base is
+    ; patchable on disk; do not specialize this branch at assembly time.
+    cmp cl,8
+    jae .cold_drive_ready       ; HDD remains I:
+    mov dx,0xFD23
+    in al,dx
+    not al
+    and al,3
+    or cl,al
+    mov [cur_disk],cl
+    mov [0x24b7],cl
+.cold_drive_ready:
 %if CONSOLE_LOCAL
     ; Initialize the native local 80x25 screen for the cold CCP prompt.
     mov byte [local_key_valid],0
