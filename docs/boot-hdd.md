@@ -1,6 +1,6 @@
 # FM-11 CP/M-86 whole-HDD boot (I:)
 
-The FM-11 emulator's MDC adapter presents **one 256-byte-sector HDD**.
+CP/M-86 uses physical MDC HDD0, with 256-byte sectors.
 This implementation does not use a SCSI ID or a partition table. CP/M
 logical drive `I:` maps to the entire HDD. The maximum supported
 model, M2243B, has 747 cylinders, 11 heads and 32 sectors/track
@@ -59,11 +59,17 @@ Outputs:
 
 In the FM-11 emulator use the **8088 main CPU** configuration.
 In its `fm11emu.conf` (or a dedicated `--config` file), assign the
-single raw HDD image:
+raw HDD image to physical unit 0:
 
 ```ini
+[DIPSW]
+boot_drive = 0
+HDD = true
+2D_FDD = false
+2HD_FDD = false
+
 [hdd]
-image = /absolute/path/to/fm11_cpm86_boot_hdd.img
+drive0 = /absolute/path/to/fm11_cpm86_boot_hdd.img
 ```
 
 Keep the original Fujitsu 8088 ROM configured, including the existing

@@ -104,8 +104,8 @@ HDD_MODELには次のモデルを指定できます（既定値はm2233b）。
 [FM-11エミュレータ](https://github.com/sueyasu/fm11-emulator)の8088 CPUカードを有効にし、使用するROMおよびRAM容量を通常の手順で設定してください。設定ファイルの例：
 
 ```ini
-[main]
-active = 8088
+[DIPSW]
+main_cpu = 8088
 
 [main_8088]
 installed = true
@@ -121,30 +121,45 @@ ram_kib = 512
 
 既存の動作するエミュレータ設定に、起動メディアに応じて次の設定を追加・変更します。パスは実際のファイルに置き換えてください。
 
-2D起動：
+2D起動（物理装置0、A:）：
 
 ```ini
+[DIPSW]
+boot_drive = 0
+2D_FDD = true
+2HD_FDD = false
+HDD = false
+
 [floppy_2d]
 drive0 = /path/to/fm11_cpm86_2d.d88
 ```
 
-2HD起動：
+2HD起動の例（物理装置2、G:）：
 
 ```ini
 [DIPSW]
+boot_drive = 2
+2D_FDD = false
 2HD_FDD = true
+HDD = false
 
 [floppy_2hd]
-drive0 = /path/to/fm11_cpm86_2hd.d88
+drive2 = /path/to/fm11_cpm86_2hd.d88
 ```
 
 2D／2HDでは、使用するFDDに対応する元の8088フロッピーブートROMを用いて起動します。
 
-HDD起動：
+HDD起動（物理装置0、I:）：
 
 ```ini
+[DIPSW]
+boot_drive = 0
+2D_FDD = false
+2HD_FDD = false
+HDD = true
+
 [hdd]
-image = /path/to/fm11_cpm86_boot_hdd.img
+drive0 = /path/to/fm11_cpm86_boot_hdd.img
 ```
 
 HDD起動にも富士通標準の8088ブートROMを使用します。設定済みの標準ROMは変更せず、専用ROMの`--8088-rom`指定を加えずに起動してください。エミュレータでHDD起動を選択するため、`[DIPSW]`の`HDD = true`など、使用している設定に合ったブート機器設定も必要です。

@@ -5,7 +5,7 @@ The CBIOS uses fixed drive letters independently of the boot medium:
 - A:..D: 2D Mini-FDC units 0..3, DMA channel 0.
 - E:..H: 2HD standard FDC units 0..3, DMA channel 1.
 
-The 2D IPL starts CP/M-86 on A:, whereas the 2HD IPL starts on E:.
+The initial drive is A: through D: for 2D or E: through H: for 2HD, according to the boot DIP unit (0..3).
 
 ## Build
 
@@ -49,5 +49,4 @@ Run `make test` without a proprietary CP/M core to verify geometry,
 D88 record headers, CBIOS layout, resident placement, and allocations
 using a synthetic **nonbootable** core. E: boot has been confirmed in the emulator; real hardware validation remains necessary.
 
-Configure the emulator with a 2HD D88 image in physical 2HD FDD0
-and `[DIPSW] 2HD_FDD=true`. The booted OS should initially select E:.
+Mount the image in the desired physical 2HD FDD (0..3), set `[DIPSW] 2HD_FDD=true` and `boot_drive` to that unit, and disable the other boot media. For example, unit 2 starts CP/M-86 on G:.
