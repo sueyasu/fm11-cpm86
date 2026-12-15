@@ -6,6 +6,9 @@ selection, HDD disk IPL handoff, and local/serial CBIOS dimensions.
 It does NOT substitute for an emulator keyboard/display integration test.
 """
 from pathlib import Path
+import sys
+
+build = Path(sys.argv[1]) if len(sys.argv) > 1 else Path('build')
 
 cbios = Path("src/cbios.asm").read_text()
 local = Path("src/cbios_local_console.inc").read_text()
@@ -59,6 +62,12 @@ assert local.count("mov byte [local_seq_count],2") == 1
 assert "local_poll:" in local
 assert "local_const:" in local
 assert "local_conin:" in local
+wait = local.split("local_conin:", 1)[1].split("local_key_valid   db", 1)[0]
+assert "\n    hlt" not in wait.lower()
+assert "sti\n    nop\n    db 0x87,0xdb,0x87,0xd2" in wait
+assert "pushf\n    cli" in wait and "popf" in wait
+assert "MULTI_SECTOR ?= 0" in makefile
+assert "CONSOLE_IRQ ?= 1" in makefile
 
 # The current HDD boot path loads the 512-byte on-disk IPL, then
 # transfers control to CBIOS. It no longer builds a separate HDD reset ROM.
@@ -72,9 +81,9 @@ assert '$(BUILD)/cbios_hdd.bin:' in makefile
 assert "tests/check_local_console.py" in makefile
 
 for name in ("cbios", "cbios_serial", "cbios_hdd"):
-    path = Path("build") / (name + ".bin")
+    path = build / (name + ".bin")
     assert path.exists() and path.stat().st_size == 0x1900, name
-ipl_path = Path("build/ipl_hdd.bin")
+ipl_path = build / "ipl_hdd.bin"
 assert ipl_path.exists() and ipl_path.stat().st_size == 512
 
 print("PASS: local FD05/FC80 console ABI, HDD IPL handoff and CBIOS variants")

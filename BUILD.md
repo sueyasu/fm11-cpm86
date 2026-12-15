@@ -55,10 +55,9 @@ make boot-2hd
 
 ### シングルセクタDMA・ポーリングコンソール互換版
 
-通常版は `MULTI_SECTOR=1`（既定）で、IPL・CBIOSのFD書き戻し・FORMAT /Sのマルチセクタ転送を使用します。旧エミュレータ向けには、同じソースからシングルセクタDMA・ポーリングコンソール版を生成できます。`CONSOLE_IRQ` の既定値は `MULTI_SECTOR` と同じです（通常版は1、互換版は0）。明示的に `CONSOLE_IRQ=0` または `CONSOLE_IRQ=1` を指定して独立に切り替えられます。変更時はCBIOSと依存イメージを自動で再生成します。`make boot-compat` は両方を0に固定します。自動再生成されるイメージ上のデータは事前に退避してください。
+通常版は `MULTI_SECTOR=0 CONSOLE_IRQ=1`（既定）で、IPL・CBIOSのFD書き戻し・FORMAT /SはシングルセクタDMAを使用します。キー入力は割り込みFIFO方式のまま、HLTに依存しない待機処理を使用します。`CONSOLE_IRQ=0` でポーリング入力に切り替えられます。`make boot-compat` は従来のポーリング入力版を別ディレクトリに生成します。比較用のマルチセクタ版は `make MULTI_SECTOR=1 boot-2d boot-2hd` で `build/multi/` に生成できます。自動再生成されるイメージ上のデータは事前に退避してください。
 
 ```sh
-make MULTI_SECTOR=0 CONSOLE_IRQ=0 boot-2d boot-2hd
 # 同等のショートカット
 make boot-compat
 # 両構成の静的・構造テスト

@@ -1046,7 +1046,7 @@ fdc_forget_all:
 
 %include "src/cbios_hdd.inc"
 %ifndef MULTI_SECTOR
-%define MULTI_SECTOR 1
+%define MULTI_SECTOR 0
 %endif
 %include "src/cbios_track_cache.inc"
 

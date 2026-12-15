@@ -8,7 +8,7 @@ bits 16
 org 0
 
 %ifndef MULTI_SECTOR
-%define MULTI_SECTOR 1
+%define MULTI_SECTOR 0
 %endif
 
 SER_STATUS equ 0xFD07

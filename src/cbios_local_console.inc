@@ -278,16 +278,19 @@ local_conin:
     jne .ready
     cmp byte [local_irq_enabled],0
     je .wait
-    ; Atomic empty check and STI/HLT; preserve caller IF.
+    ; Atomic empty check; preserve caller IF.
     pushf
     cli
     mov al,[local_irq_head]
     cmp al,[local_irq_tail]
     jne .retry
-    ; Do not sleep if caller entered with interrupts disabled.
-    ; Temporarily enable IRQs while waiting, restore original FLAGS.
+    ; Allow pending IRQs even if caller entered with IF clear.
+    ; Do not depend on HLT wakeup in the original emulator.
+    ; NOP passes the STI shadow; self-exchanges are an optional
+    ; fm11-emulator idle hint, ordinary instructions on real hardware.
     sti
-    hlt
+    nop
+    db 0x87,0xdb,0x87,0xd2 ; XCHG BX,BX / XCHG DX,DX
 .retry:
     popf
     jmp .wait

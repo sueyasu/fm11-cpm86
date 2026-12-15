@@ -2,21 +2,21 @@ SHELL := /bin/sh
 .DEFAULT_GOAL := all
 NASM ?= nasm
 PYTHON ?= python3
-MULTI_SECTOR ?= 1
-CONSOLE_IRQ ?= $(MULTI_SECTOR)
+MULTI_SECTOR ?= 0
+CONSOLE_IRQ ?= 1
 ifneq ($(CONSOLE_IRQ),0)
 ifneq ($(CONSOLE_IRQ),1)
 $(error CONSOLE_IRQ must be 0 or 1)
 endif
 endif
-ifeq ($(MULTI_SECTOR),1)
+ifeq ($(MULTI_SECTOR),0)
 BUILD := build
 IPL_INC_DIR := command
 FD_SUFFIX :=
-else ifeq ($(MULTI_SECTOR),0)
-BUILD := build/compat
+else ifeq ($(MULTI_SECTOR),1)
+BUILD := build/multi
 IPL_INC_DIR := $(BUILD)
-FD_SUFFIX := _compat
+FD_SUFFIX := _multi
 else
 $(error MULTI_SECTOR must be 0 or 1)
 endif
@@ -35,11 +35,12 @@ IMAGE_FILES := $(EXTERNAL_FILES) $(BUILD)/FORMAT.CMD
 
 .PHONY: boot-compat test-variants
 boot-compat:
-	$(MAKE) MULTI_SECTOR=0 CONSOLE_IRQ=0 boot-2d boot-2hd
+	$(MAKE) MULTI_SECTOR=0 CONSOLE_IRQ=0 BUILD=build/compat IPL_INC_DIR=build/compat FD_SUFFIX=_compat boot-2d boot-2hd
 
 test-variants:
+	$(MAKE) MULTI_SECTOR=0 CONSOLE_IRQ=1 test
+	$(MAKE) MULTI_SECTOR=0 CONSOLE_IRQ=0 BUILD=build/compat IPL_INC_DIR=build/compat FD_SUFFIX=_compat test
 	$(MAKE) MULTI_SECTOR=1 CONSOLE_IRQ=1 test
-	$(MAKE) MULTI_SECTOR=0 CONSOLE_IRQ=0 test
 
 .PHONY: all check-tools check-core bios rom diag cbios-diag boot boot-d88 boot-2d boot-2hd boot-hdd hddipl-inc format-inc format-cmd selftest check test clean
 all: bios rom check
@@ -222,7 +223,7 @@ test: check diag cbios-diag $(BUILD)/ipl_2d.bin $(BUILD)/test_2hd.d88 $(BUILD)/t
 	$(PYTHON) tests/check_format_source.py
 	$(PYTHON) tests/check_fdformat_boot_patch.py $(BUILD)/cbios.bin $(BUILD)/cbios_2hd.bin $(BUILD)/cbios_hdd.bin
 	$(PYTHON) tests/check_image_files.py
-	$(PYTHON) tests/check_local_console.py
+	$(PYTHON) tests/check_local_console.py $(BUILD)
 	$(PYTHON) tests/check_ansi_console.py
 	$(PYTHON) tests/check_ansitest_source.py
 	$(PYTHON) tests/check_iobyte.py

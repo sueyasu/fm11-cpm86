@@ -26,7 +26,7 @@ MODE_DATA      equ     0
 MODE_SYSTEM    equ     1
 MODE_LOW       equ     2
 RES_SECTORS    equ     62
-FMT_MULTI      equ     1       ; host build may select single-sector DMA
+FMT_MULTI      equ     0       ; single-sector DMA by default
 FMT_FILL       equ     0e5h
 FMT_TRACK2D    equ     6400
 FMT_TRACK2HD   equ     10900

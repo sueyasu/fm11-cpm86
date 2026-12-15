@@ -21,7 +21,7 @@ section .text follows=.header align=16 vstart=0
 code_start:
 """
 
-def translate(path, multi_sector=1, include_dir=None):
+def translate(path, multi_sector=0, include_dir=None):
     lines = [HEADER]
     segment = None
     for raw in path.read_text(encoding="ascii").rstrip("\x1a\r\n").splitlines():
@@ -78,7 +78,7 @@ def main():
     p.add_argument("source", type=Path)
     p.add_argument("output", type=Path)
     p.add_argument("--nasm", default="nasm")
-    p.add_argument("--multi-sector", type=int, choices=(0, 1), default=1)
+    p.add_argument("--multi-sector", type=int, choices=(0, 1), default=0)
     p.add_argument("--include-dir", type=Path)
     a = p.parse_args()
     a.output.parent.mkdir(parents=True, exist_ok=True)
