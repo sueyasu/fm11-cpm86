@@ -737,7 +737,7 @@ fdc2d_transfer:
 .invalid:
     jmp .bad               ; 8086 conditional branches have 8-bit reach
 .validated:
-    mov byte [fdc_attempts],10
+    mov byte [fdc_attempts],3
 .retry:
     ; The polling loop consumes CX; keep the original cylinder/sector.
     push cx
@@ -746,28 +746,28 @@ fdc2d_transfer:
     jc .retry_failed
     jmp .restore
 .retry_failed:
+    ; Recover from failed positioning as well as failed data transfer.
+    call .mask_dma
     call fdc_position_index
-    mov byte [fdc_cylinder+si],0xff ; re-home after any failed attempt
+    mov byte [fdc_cylinder+si],0xff
+    mov dx,0xfd18
+    test bh,1
+    je .abort
+    mov dl,0x30
+.abort:
+    mov al,0xd0             ; FORCE INTERRUPT, no IRQ
+    out dx,al
+    in al,dx                ; acknowledge pending FDC status
     dec byte [fdc_attempts]
     jz .give_up
-    ; Do not issue another command while the controller is transferring.
-    mov dx,0xfd18
-    cmp byte [fdc_channel],0
-    je .retry_status
-    mov dl,0x30
-.retry_status:
-    in al,dx
-    test al,0x03            ; BUSY or DRQ: do not interrupt a live transfer
-    jz .retry
+    call fdc_wait_idle      ; Type I bit 1 is INDEX, not DRQ
+    jnc .retry
 .give_up:
     jmp .bad
 
 .attempt:
     ; Type I commands must never run with the selected DMA channel enabled.
-    mov dx,0x1a
-    mov al,4
-    add al,[fdc_channel]
-    out dx,al
+    call .mask_dma
     call fdc_seek
     jnc .positioned
     ret
@@ -806,7 +806,7 @@ fdc2d_transfer:
     out dx,al
 
     mov dx,0x10             ; CH0 address=10h, CH1 address=12h
-    cmp byte [fdc_channel],0
+    test bh,1
     je .address_port
     mov dl,0x12
 .address_port:
@@ -816,7 +816,7 @@ fdc2d_transfer:
     out dx,al
 
     mov dx,0x11             ; CH0 count=11h, CH1 count=13h
-    cmp byte [fdc_channel],0
+    test bh,1
     je .count_port
     mov dl,0x13
 .count_port:
@@ -826,7 +826,7 @@ fdc2d_transfer:
     out dx,al
 
     mov dx,0x20             ; CH0 bank=20h, CH1 bank=21h
-    cmp byte [fdc_channel],0
+    test bh,1
     je .bank_port
     mov dl,0x21
 .bank_port:
@@ -839,7 +839,7 @@ fdc2d_transfer:
     in al,dx
 
     mov dx,0xfd1a           ; sector register; track set by fdc_seek
-    cmp byte [fdc_channel],0
+    test bh,1
     je .sector_port
     mov dl,0x32
 .sector_port:
@@ -861,16 +861,16 @@ fdc2d_transfer:
     mov al,[fdc_channel]
     out dx,al
     mov dx,0xfd18
-    cmp byte [fdc_channel],0
+    test bh,1
     je .command_port
     mov dl,0x30
 .command_port:
-    mov al,0x80
+    mov ax,0x9c80           ; READ SECTOR + Type II read error mask
     cmp bh,0x44
     je .start
     cmp bh,0x45
     je .start
-    mov al,0xa0
+    mov ax,0xfca0           ; WRITE SECTOR + Type II write error mask
 .start:
     cmp byte [fdc_run],1
     jbe .issue_now
@@ -878,36 +878,35 @@ fdc2d_transfer:
 .issue_now:
     out dx,al
 
-    ; Poll until FDC no longer indicates a transfer in progress.
-    ; Fail closed on controller error and on a bounded poll timeout.
+    ; Poll with the command-specific error mask; AH survives IN AL.
     push bx
     mov bx,8
 .poll_again:
     mov cx,0xffff
 .poll:
     in al,dx
-    test al,0x10            ; Mini FDC error
+    test al,ah
     jnz .poll_failed
-    test al,0x03            ; BUSY (bit 0) or DRQ (bit 1)
+    test al,0x03            ; BUSY or DRQ
     jz .poll_done
     loop .poll
     dec bx
     jnz .poll_again
 .poll_failed:
     pop bx
-    ; Abort incomplete commands before the next retry.
-    mov al,0xd0
-    out dx,al
-    jmp .fail
+    and al,ah
+    test al,0x40            ; write protected (only on write commands)
+    jz .fail
+    mov byte [fdc_attempts],1 ; stop after this failure
+.fail:
+    stc                     ; caller masks DMA and aborts
+    ret
 .poll_done:
     pop bx
 
-.status_done:
-    or al,al                ; success requires status = 0
-    jnz .fail
     mov dx,0x18
     in al,dx                ; 8237 terminal count (CH0=bit0, CH1=bit1)
-    cmp byte [fdc_channel],0
+    test bh,1
     je .check_tc0
     test al,2
     jz .fail
@@ -916,17 +915,12 @@ fdc2d_transfer:
     test al,1
     jz .fail
 .tc_ok:
-    clc
-    jmp .finish
-.fail:
-    stc
-.finish:
-    pushf
-    mov dx,0x1a             ; leave selected DMA channel masked
+.mask_dma:
+    mov dx,0x1a
     mov al,4
     add al,[fdc_channel]
     out dx,al
-    popf
+    clc
     ret
 .bad:
     stc
