@@ -845,17 +845,17 @@ fdc2d_transfer:
 .sector_port:
     mov al,cl
     out dx,al
-    mov dx,0xfd1c           ; FD1C or FD34: side
-    cmp byte [fdc_channel],0
-    je .side_port
-    mov dl,0x34
-.side_port:
     mov ax,bp                ; original caller DH, not port high byte FDh
     mov al,ah
-    out dx,al
-    inc dx                  ; FD1D: physical drive
-    mov al,bl
-    out dx,al
+    mov dx,0xfd1c           ; FD1C or FD34: side
+    test bh,1                ; 8237 mode bit 0 = standard FDC channel
+    jz .side_ready
+    mov dl,0x34
+    or ah,ch                 ; C0/H0 is FM; all other tracks MFM
+    jz .side_ready
+    or al,0x40
+.side_ready:
+    out dx,al                ; drive already selected by fdc_seek
 
     mov dx,0x1a             ; unmask selected channel
     mov al,[fdc_channel]
@@ -957,12 +957,13 @@ fdc_position_index:
 ; restore the selected drive's saved position BEFORE issuing SEEK.
 fdc_seek:
     call fdc_position_index
-    mov dx,0xfd1d
-    cmp byte [fdc_channel],0
-    je .select
-    mov dl,0x35
-.select:
+    mov dx,0xfd35
     mov al,bl
+    test bh,1
+    jnz .select
+    mov dl,0x1d
+    or al,0x80               ; Mini-FDC motor on
+.select:
     out dx,al
     sub dx,5                 ; FD18/FD30 command/status
     call fdc_wait_idle

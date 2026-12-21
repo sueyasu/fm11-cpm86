@@ -1065,6 +1065,13 @@ FDF_SKIP_062:
         mov     dl,034h
 dt_side:
         mov     al,Byte Ptr io_head
+        cmp     dl,034h
+        jne     dt_side_ready
+        or      al,Byte Ptr io_cyl
+        jz      dt_side_ready
+        mov     al,Byte Ptr io_head
+        or      al,040h
+dt_side_ready:
         out     dx,al
         mov     dx,01ah
         mov     al,Byte Ptr io_channel
@@ -1111,9 +1118,25 @@ FDF_SKIP_067:
         jmp     dt_tc0
 FDF_SKIP_068:
         test    al,2
-        jnz     FDF_SKIP_069
-        jmp     dt_fail
-FDF_SKIP_069:
+        jnz     dt_ok
+        ; FM WRITE TRACK completes at index before the oversized DMA
+        ; buffer reaches terminal count. Require the full 26-ID stream.
+        cmp     Byte Ptr dma_command,0f0h
+        jne     dt_fail
+        cmp     Byte Ptr io_cyl,0
+        jne     dt_fail
+        cmp     Byte Ptr io_head,0
+        jne     dt_fail
+        mov     dx,01ch
+        xor     al,al
+        out     dx,al
+        mov     dx,013h
+        in      al,dx
+        mov     ah,al
+        in      al,dx
+        xchg    al,ah
+        cmp     ax,FMT_TRACK2HD-26*(128+18)-1
+        ja      dt_fail
         jmp     dt_ok
 dt_tc0:
         test    al,1
@@ -1149,11 +1172,14 @@ dt_finish:
 ; Clobbers AX/CX/DX only; SI/DI hold the prepared DMA address.
 floppy_position:
         mov     dx,0fd1dh
+        mov     al,Byte Ptr io_unit
         cmp     Byte Ptr io_channel,0
-        je      fp_select
+        jne     fp_standard
+        or      al,080h
+        jmp     fp_select
+fp_standard:
         mov     dl,035h
 fp_select:
-        mov     al,Byte Ptr io_unit
         out     dx,al
         sub     dx,5
         call    floppy_idle

@@ -163,6 +163,7 @@ read_run:
     out dx,al                 ; sector
     mov dx,FDC_SIDE
     mov ax,di
+    or al,0x40               ; system sectors are MFM (C0/H1 onward)
     out dx,al                 ; head
     mov dx,DMA_MASK
     mov al,1
