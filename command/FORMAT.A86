@@ -687,8 +687,8 @@ ctb_good:
 ; Fill the whole DMA stream with 4Eh gap bytes, then place
 ; address marks and CRC-generation tokens like NitrOS-9 format.
 ; Format pattern:
-;   00*5 FE C H R N F7 00*5 FB E5*sector_size F7
-; Validated by FloppyDevice::formatTrack on the emulator.
+; FM/MFM sync, index/address marks, CRC tokens and inter-field gaps.
+; Match the physical MB8877A stream, not just the emulator parser.
 build_format_track:
         call    choose_track_buffer
         mov     Word Ptr track_length,FMT_TRACK2D
@@ -713,65 +713,114 @@ bft_geometry_done:
         pop     es
         mov     di,Word Ptr track_ptr
         mov     cx,Word Ptr track_length
-        shr     cx,1
-        mov     ax,04e4eh
         cld
-        rep     stosw
+        mov al,4eh
+        cmp Byte Ptr fmt_n,0
+        jne bft_fill_new
+        mov al,0ffh
+bft_fill_new:
+        rep stosb
+        mov di,Word Ptr track_ptr
+        cmp Byte Ptr fmt_n,0
+        je bft_fm_index_new
+        mov cx,80
+        mov al,4eh
+        rep stosb
+        mov cx,12
+        xor ax,ax
+        rep stosb
+        mov cx,3
+        mov al,0f6h
+        rep stosb
+        mov al,0fch
+        stosb
+        mov cx,32
+        mov al,4eh
+        jmp short bft_index_gap_new
+bft_fm_index_new:
+        xor ax,ax
+        stosb
+        mov cx,40
+        mov al,0ffh
+        rep stosb
+        mov cx,6
+        xor ax,ax
+        rep stosb
+        mov al,0fch
+        stosb
+        mov cx,12
+        mov al,0ffh
+bft_index_gap_new:
+        rep stosb
+        mov bl,1
+bft_sector_new:
+        call format_sync
+        mov al,0feh
+        stosb
+        mov al,Byte Ptr io_cyl
+        stosb
+        mov al,Byte Ptr io_head
+        stosb
+        mov al,bl
+        stosb
+        mov al,Byte Ptr fmt_n
+        stosb
+        mov al,0f7h
+        stosb
+        call format_gap
+        call format_sync
+        mov al,0fbh
+        stosb
+        mov cx,Word Ptr fmt_secbytes
+        mov al,FMT_FILL
+        rep stosb
+        mov al,0f7h
+        stosb
+        call format_gap
+        inc bl
+        cmp bl,Byte Ptr sectors_per_side
+        jbe bft_sector_new
+        pop ax
+        pop bx
+        pop cx
+        pop di
+        pop es
+        ret
 
-        mov     di,Word Ptr track_ptr
-        mov     bl,1
-bft_sector_loop:
-        ; 5 ID sync zeros
-        mov     cx,5
-        xor     ax,ax
-        rep     stosb
-        mov     al,0feh
-        stosb
-        mov     al,Byte Ptr io_cyl
-        stosb
-        mov     al,Byte Ptr io_head
-        stosb
-        mov     al,bl
-        stosb
-        mov     al,Byte Ptr fmt_n
-        stosb
-        mov     al,0f7h
-        stosb
-        ; 5 data sync zeros and 256/128 data bytes
-        mov     cx,5
-        xor     ax,ax
-        rep     stosb
-        mov     al,0fbh
-        stosb
-        mov     cx,Word Ptr fmt_secbytes
-        mov     al,FMT_FILL
-        rep     stosb
-        mov     al,0f7h
-        stosb
-        inc     bl
-        mov     al,Byte Ptr sectors_per_side
-        cmp     bl,al
-        jbe     bft_sector_loop
-
-        pop     ax
-        pop     bx
-        pop     cx
-        pop     di
-        pop     es
-        clc
+format_sync:
+        xor ax,ax
+        mov cx,6
+        cmp Byte Ptr fmt_n,0
+        je sync_emit
+        mov cx,12
+        rep stosb
+        mov cx,3
+        mov al,0f5h
+sync_emit:
+        rep stosb
+        ret
+format_gap:
+        mov cx,10
+        mov al,0ffh
+        cmp Byte Ptr fmt_n,0
+        je gap_emit
+        mov cx,22
+        mov al,4eh
+gap_emit:
+        rep stosb
         ret
 
 format_transfer:
-        ; Use the same FDC and DMA ports as ordinary sector transfers,
-        ; but WRITE TRACK always transfers memory to controller.
-        mov     ax,Word Ptr track_ptr
-        mov     Word Ptr dma_ptr,ax
-        mov     ax,Word Ptr track_length
-        mov     Word Ptr dma_length,ax
-        mov     Byte Ptr dma_command,0f0h
-        mov     Byte Ptr dma_write,1
-        call    physical_dma_transfer
-        ret
+            ; Use the same FDC and DMA ports as ordinary sector transfers,
+            ; but WRITE TRACK always transfers memory to controller.
+            mov     ax,Word Ptr track_ptr
+            mov     Word Ptr dma_ptr,ax
+            mov     ax,Word Ptr track_length
+            mov     Word Ptr dma_length,ax
+            mov     Byte Ptr dma_command,0f0h
+            mov     Byte Ptr dma_write,1
+            call    physical_dma_transfer
+            ret
 
 ; Write the appropriate 512-byte first stage and 62 resident sectors.
 install_system:
@@ -1087,66 +1136,68 @@ dt_command:
         mov     al,Byte Ptr dma_command
 dt_start:
         out     dx,al
+        mov     di,dx
+        mov     cx,16
+dt_delay:
+        loop    dt_delay
+        mov     ah,0fch
+        cmp     Byte Ptr dma_command,0f0h
+        jne     dt_mask_ready
+        mov     ah,0e4h
+dt_mask_ready:
         mov     bp,8
 dt_poll_again:
         mov     cx,0ffffh
 dt_poll:
         in      al,dx
-        test    al,010h
-        jz     FDF_SKIP_065
+        test    al,ah
+        jz      dt_poll_busy
         jmp     dt_fail
-FDF_SKIP_065:
+dt_poll_busy:
         test    al,003h
-        jnz     FDF_SKIP_066
-        jmp     dt_check
-FDF_SKIP_066:
+        jz      dt_check
         loop    dt_poll
         dec     bp
         jnz     dt_poll_again
-        mov     al,0d0h
-        out     dx,al
         jmp     dt_fail
 dt_check:
-        or      al,al
-        jz     FDF_SKIP_067
-        jmp     dt_fail
-FDF_SKIP_067:
+        call    dt_mask_dma
         mov     dx,018h
         in      al,dx
-        cmp     Byte Ptr io_channel,0
-        jne     FDF_SKIP_068
-        jmp     dt_tc0
-FDF_SKIP_068:
-        test    al,2
+        mov     cl,Byte Ptr io_channel
+        shr     al,cl
+        test    al,1
         jnz     dt_ok
-        ; FM WRITE TRACK completes at index before the oversized DMA
-        ; buffer reaches terminal count. Require the full 26-ID stream.
         cmp     Byte Ptr dma_command,0f0h
         jne     dt_fail
-        cmp     Byte Ptr io_cyl,0
-        jne     dt_fail
-        cmp     Byte Ptr io_head,0
-        jne     dt_fail
-        mov     dx,01ch
+        mov     bx,FMT_TRACK2D-(128+16*338-22)-1
+        mov     dx,011h
+        or      cl,cl
+        jz      dt_track_count
+        mov     dl,013h
+        mov     bx,FMT_TRACK2HD-(128+26*338-22)-1
+        mov     al,Byte Ptr io_cyl
+        or      al,Byte Ptr io_head
+        jnz     dt_track_count
+        mov     bx,FMT_TRACK2HD-4418-1
+dt_track_count:
         xor     al,al
-        out     dx,al
-        mov     dx,013h
+        out     01ch,al
         in      al,dx
         mov     ah,al
         in      al,dx
         xchg    al,ah
-        cmp     ax,FMT_TRACK2HD-26*(128+18)-1
+        cmp     ax,bx
         ja      dt_fail
-        jmp     dt_ok
-dt_tc0:
-        test    al,1
-        jnz     FDF_SKIP_070
-        jmp     dt_fail
-FDF_SKIP_070:
 dt_ok:
         clc
         jmp     dt_finish
 dt_fail:
+        call    dt_mask_dma
+        mov     dx,di
+        mov     al,0d0h
+        out     dx,al
+        in      al,dx
 dt_bad:
         mov     Byte Ptr positioned_drive,0ffh
         stc
@@ -1164,6 +1215,12 @@ dt_finish:
         pop     cx
         pop     bx
         pop     ax
+        ret
+dt_mask_dma:
+        mov     dx,01ah
+        mov     al,4
+        add     al,Byte Ptr io_channel
+        out     dx,al
         ret
 
 ; ---- Floppy Type I positioning (DMA channel already masked) -------
