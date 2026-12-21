@@ -500,6 +500,14 @@ rw_2d:
     ; Directory metadata must never precede dirty file data on disk.
     test bp,0x0100
     jz .load
+    call fdc_check_write
+    jnc .writable
+    cmp al,2
+    jne .error
+    mov si,write_protect_msg
+    call console_puts
+    jmp .error
+.writable:
     cmp byte [cache_write_type],1
     jne .load
     call cache_flush_all
@@ -1005,6 +1013,47 @@ fdc_type1:
     stc
 .done:
     ret
+
+; Obtain Type-I status without moving the head. D0 when idle does
+; not raise INTRQ. Never change a cache window before this check.
+; AL=0/1/2 (OK/error/write protected), CF set on error.
+fdc_check_write:
+    mov al,[cur_disk]
+    cmp al,8
+    jae .ok                 ; HDD is not an MB8877A
+    mov dx,0xfd1d
+    cmp al,4
+    jb .mini
+    mov dl,0x35
+    and al,3
+    jmp short .select
+.mini:
+    or al,0x80
+.select:
+    out dx,al
+    sub dx,5
+    call fdc_wait_idle
+    jc .failed
+    mov al,0xd0
+    out dx,al
+    mov cx,32               ; allow command/status synchronization
+.delay:
+    loop .delay
+    in al,dx
+    test al,0x40
+    jz .ok
+    mov al,2
+    stc
+    ret
+.failed:
+    mov al,1
+    stc
+    ret
+.ok:
+    xor al,al
+    ret
+
+write_protect_msg db 13,10,"Write protected",13,10,0
 
 fdc_wait_idle:
     ; The timed FDC models physical head travel. A 0x1B SEEK can
