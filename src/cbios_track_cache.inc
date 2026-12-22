@@ -14,16 +14,20 @@ cache_init:
     mov [cache_segments],ax
     add ax,0x0200               ; second 8 KiB window
     mov [cache_segments+2],ax
-    mov byte [cache_used],0
-    mov byte [cache_next],0
-    mov word [cache_valid],0
-    mov word [cache_valid+2],0
-    mov word [cache_valid+4],0
-    mov word [cache_valid+6],0
-    mov word [cache_dirty],0
-    mov word [cache_dirty+2],0
-    mov word [cache_dirty+4],0
-    mov word [cache_dirty+6],0
+    ; Both flags are adjacent bytes. Use AX for all eight bitmap
+    ; words instead of encoding an immediate zero for each store.
+    push ax
+    mov ax,0                    ; retain the original FLAGS behavior
+    mov [cache_used],ax
+    mov [cache_valid],ax
+    mov [cache_valid+2],ax
+    mov [cache_valid+4],ax
+    mov [cache_valid+6],ax
+    mov [cache_dirty],ax
+    mov [cache_dirty+2],ax
+    mov [cache_dirty+4],ax
+    mov [cache_dirty+6],ax
+    pop ax
     jmp fdc_forget_all
 
 ; Cache-wide invalidate is only safe once all dirty data was flushed.

@@ -50,6 +50,16 @@ ST_SAVE   equ 0x0200
 ST_WRITE  equ 0x0300
 ST_CHECK  equ 0x0400
 
+; Diagnostic-only USART string output, placed in the test core.
+serial_puts:
+    lodsb
+    test al,al
+    jz .done
+    call serial_putc
+    jmp serial_puts
+.done:
+    ret
+
 selftest_entry:
     mov si,st_title
     call serial_puts

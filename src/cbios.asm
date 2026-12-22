@@ -163,14 +163,7 @@ WBOOT:
     cld
     mov byte [ansi_state],0   ; discard any incomplete escape sequence
     mov si,wboot_sync_error_msg
-.report:
-    lodsb
-    test al,al
-    jz .stop
-    mov cl,al
-    call CONOUT              ; use the current IOBYTE console routing
-    jmp .report
-.stop:
+    call console_puts        ; use the current IOBYTE console routing
     cli
 .halt:
     hlt
@@ -350,15 +343,6 @@ serial_putc_mirror:
     pop ax
     ret
 
-serial_puts:
-    lodsb
-    test al,al
-    jz .done
-    call serial_putc
-    jmp serial_puts
-.done:
-    ret
-
 HOME:
     mov word [cur_track],0
     ret
@@ -501,13 +485,7 @@ rw_2d:
     test bp,0x0100
     jz .load
     call fdc_check_write
-    jnc .writable
-    cmp al,2
-    jne .error
-    mov si,write_protect_msg
-    call console_puts
-    jmp .error
-.writable:
+    jc .error
     cmp byte [cache_write_type],1
     jne .load
     call cache_flush_all
@@ -674,7 +652,7 @@ ram_msg db 13,10,'        RAM ',0
 tpa_msg db 'KiB / TPA ',0
 kib_crlf_msg db 'KiB',13,10,13,10,0
 ram_kib dw 0
-wboot_sync_error_msg db 13,10,'WBOOT: disk cache write-back failed. System halted.',13,10,0
+wboot_sync_error_msg db 13,10,'Cache flush error',13,10,0
 cur_disk db 0
 iobyte db 0                ; initialized in INIT; full byte kept for STAT
 uc1_next db 0              ; 0=local, 1=serial; tie-break preference
@@ -1016,7 +994,7 @@ fdc_type1:
 
 ; Obtain Type-I status without moving the head. D0 when idle does
 ; not raise INTRQ. Never change a cache window before this check.
-; AL=0/1/2 (OK/error/write protected), CF set on error.
+; CF=1 on error; report WP here, through the active IOBYTE console.
 fdc_check_write:
     mov al,[cur_disk]
     cmp al,8
@@ -1033,7 +1011,7 @@ fdc_check_write:
     out dx,al
     sub dx,5
     call fdc_wait_idle
-    jc .failed
+    jc .done
     mov al,0xd0
     out dx,al
     mov cx,32               ; allow command/status synchronization
@@ -1041,16 +1019,14 @@ fdc_check_write:
     loop .delay
     in al,dx
     test al,0x40
-    jz .ok
-    mov al,2
-    stc
-    ret
-.failed:
-    mov al,1
+    jz .done
+    mov si,write_protect_msg
+    call console_puts
     stc
     ret
 .ok:
-    xor al,al
+    clc
+.done:
     ret
 
 write_protect_msg db 13,10,"Write protected",13,10,0
@@ -1082,10 +1058,13 @@ fdc_wait_idle:
 ; Cold init and cache reset/media login must forget hardware positions.
 ; Keep registers and FLAGS unchanged (also used after direct-I/O utility).
 fdc_forget_all:
-    mov word [fdc_cylinder],0xffff
-    mov word [fdc_cylinder+2],0xffff
-    mov word [fdc_cylinder+4],0xffff
-    mov word [fdc_cylinder+6],0xffff
+    push ax
+    mov ax,0xffff
+    mov [fdc_cylinder],ax
+    mov [fdc_cylinder+2],ax
+    mov [fdc_cylinder+4],ax
+    mov [fdc_cylinder+6],ax
+    pop ax
     ret
 
 %include "src/cbios_hdd.inc"
@@ -1222,12 +1201,14 @@ print_startup:
 
 ; DS:SI = NUL-terminated text. CONOUT preserves CX/SI.
 console_puts:
+    cld
+.next:
     lodsb
     test al,al
     jz .done
     mov cl,al
     call CONOUT
-    jmp console_puts
+    jmp short .next
 .done:
     ret
 
