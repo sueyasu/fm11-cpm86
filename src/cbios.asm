@@ -922,13 +922,25 @@ fdc_type1:
 ; Obtain Type-I status without moving the head. D0 when idle does
 ; not raise INTRQ. Never change a cache window before this check.
 ; CF=1 on error; report WP here, through the active IOBYTE console.
+; Clobbers AX/BX/CX/DX/SI. A controller still BUSY after the full
+; idle wait gets one FORCE INTERRUPT recovery, as on the physical
+; transfer path; without it every WRITE would repeat the long
+; timeout and fail, while a READ could still recover the FDC.
 fdc_check_write:
     mov al,[cur_disk]
     cmp al,8
     jae .ok                 ; HDD is not an MB8877A
     call fdc_select
     call fdc_wait_idle
+    jnc .idle
+    mov bl,[cur_disk]
+    mov bh,bl
+    mov cl,2
+    shr bh,cl               ; BH bit 0 = standard FDC (E:..H:)
+    call fdc_recover        ; mask DMA, forget cylinder, D0; DX=port
+    call fdc_wait_idle
     jc .done
+.idle:
     mov al,0xd0
     out dx,al
     mov cx,32               ; allow command/status synchronization

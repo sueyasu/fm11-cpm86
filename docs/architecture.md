@@ -213,7 +213,9 @@ by a timed-out command, so a late result is never read as the next
 command's result; a controller that never becomes command-ready
 terminates the operation without another command. Failed FDD attempts
 mask DMA, issue FORCE INTERRUPT and forget the physical cylinder
-(RESTORE on the next attempt). No MDC reset is performed.
+(RESTORE on the next attempt); the WRITE write-protect pre-check does
+the same once if the FDC is still BUSY after its idle wait, before
+touching any cache window. No MDC reset is performed.
 
 `make test` checks the source invariants and fixed CBIOS image layout;
 the optional CBIOS self-test additionally checks two-window retention,

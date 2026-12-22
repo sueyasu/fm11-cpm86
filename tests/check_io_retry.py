@@ -85,7 +85,15 @@ assert "fdc_cylinder: times 8 db 0xff" in bios
 assert "call fdc_position_index" in seek
 assert "and si,7" in bios.split("fdc_position_index:", 1)[1].split("fdc_select:", 1)[0]
 assert "call fdc_select" in seek
-assert "call fdc_select" in bios.split("fdc_check_write:", 1)[1].split("write_protect_msg db", 1)[0]
+check_write = bios.split("fdc_check_write:", 1)[1].split("write_protect_msg db", 1)[0]
+assert "call fdc_select" in check_write
+# A BUSY-stuck FDC gets one FORCE INTERRUPT recovery in the WRITE
+# pre-check, as on the physical path, then must reach idle before
+# the WP status is read; the cache is still untouched at this point.
+assert check_write.count("call fdc_wait_idle") == 2
+assert check_write.index("call fdc_wait_idle") < check_write.index("call fdc_recover") < check_write.index("call fdc_wait_idle", check_write.index("call fdc_recover"))
+assert "shr bh,cl" in check_write
+assert check_write.index("call fdc_recover") < check_write.index("test al,0x40")
 assert "mov al,[fdc_cylinder+si]" in seek
 assert seek.index("mov al,0x0b") < seek.index("mov al,0x1b")
 assert "cmp al,ch" in seek and "mov [fdc_cylinder+si],ch" in seek
