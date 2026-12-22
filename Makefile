@@ -3,12 +3,6 @@ SHELL := /bin/sh
 NASM ?= nasm
 PYTHON ?= python3
 MULTI_SECTOR ?= 0
-CONSOLE_IRQ ?= 1
-ifneq ($(CONSOLE_IRQ),0)
-ifneq ($(CONSOLE_IRQ),1)
-$(error CONSOLE_IRQ must be 0 or 1)
-endif
-endif
 ifeq ($(MULTI_SECTOR),0)
 BUILD := build
 IPL_INC_DIR := command
@@ -21,11 +15,6 @@ else
 $(error MULTI_SECTOR must be 0 or 1)
 endif
 NASM_FLAGS := -DMULTI_SECTOR=$(MULTI_SECTOR)
-CBIOS_FLAGS := $(NASM_FLAGS) -DCONSOLE_IRQ=$(CONSOLE_IRQ)
-CBIOS_CONFIG := $(BUILD)/.console-irq-$(CONSOLE_IRQ)
-
-# A changed console choice must rebuild all dependent resident images.
-# Only one stamp is retained in each DMA variant directory.
 CPM86_CORE ?= external/system/cpm86_core.bin
 # Import all CP/M-compatible 8.3 files (CMD/A86/INC/TXT/etc.).
 # README.md is host-only documentation; CP/M 8.3 names are validated by
@@ -33,14 +22,10 @@ CPM86_CORE ?= external/system/cpm86_core.bin
 EXTERNAL_FILES := $(filter-out external/commands/README.md external/commands/FORMAT.CMD external/commands/format.cmd,$(sort $(wildcard external/commands/*)))
 IMAGE_FILES := $(EXTERNAL_FILES) $(BUILD)/FORMAT.CMD
 
-.PHONY: boot-compat test-variants
-boot-compat:
-	$(MAKE) MULTI_SECTOR=0 CONSOLE_IRQ=0 BUILD=build/compat IPL_INC_DIR=build/compat FD_SUFFIX=_compat boot-2d boot-2hd
-
+.PHONY: test-variants
 test-variants:
-	$(MAKE) MULTI_SECTOR=0 CONSOLE_IRQ=1 test
-	$(MAKE) MULTI_SECTOR=0 CONSOLE_IRQ=0 BUILD=build/compat IPL_INC_DIR=build/compat FD_SUFFIX=_compat test
-	$(MAKE) MULTI_SECTOR=1 CONSOLE_IRQ=1 test
+	$(MAKE) MULTI_SECTOR=0 test
+	$(MAKE) MULTI_SECTOR=1 test
 
 .PHONY: all check-tools check-core bios rom diag cbios-diag boot boot-d88 boot-2d boot-2hd boot-hdd hddipl-inc format-inc format-cmd selftest check test clean
 all: bios rom check
@@ -52,16 +37,12 @@ check-tools:
 $(BUILD):
 	mkdir -p $@
 
-$(CBIOS_CONFIG): | $(BUILD)
-	rm -f $(BUILD)/.console-irq-0 $(BUILD)/.console-irq-1
-	touch $@
-
-$(BUILD)/cbios.bin: src/cbios.asm src/cbios_local_console.inc src/cbios_ansi.inc src/cbios_hdd.inc src/cbios_track_cache.inc $(CBIOS_CONFIG) | $(BUILD)
-	$(NASM) $(CBIOS_FLAGS) -f bin $< -o $@
+$(BUILD)/cbios.bin: src/cbios.asm src/cbios_local_console.inc src/cbios_ansi.inc src/cbios_hdd.inc src/cbios_track_cache.inc | $(BUILD)
+	$(NASM) $(NASM_FLAGS) -f bin $< -o $@
 
 # Media bases: 2HD E:..H:, 2D A:..D:; DIP selects the unit at runtime.
-$(BUILD)/cbios_2hd.bin: src/cbios.asm src/cbios_local_console.inc src/cbios_ansi.inc src/cbios_hdd.inc src/cbios_track_cache.inc $(CBIOS_CONFIG) | $(BUILD)
-	$(NASM) $(CBIOS_FLAGS) -f bin -DBOOT_DRIVE=4 $< -o $@
+$(BUILD)/cbios_2hd.bin: src/cbios.asm src/cbios_local_console.inc src/cbios_ansi.inc src/cbios_hdd.inc src/cbios_track_cache.inc | $(BUILD)
+	$(NASM) $(NASM_FLAGS) -f bin -DBOOT_DRIVE=4 $< -o $@
 
 # Link the self-test into the CCP/BDOS-sized core region. Keep the
 # actual CBIOS at exactly 0x1900 bytes, preserving the normal IPL layout.
@@ -73,8 +54,8 @@ $(BUILD)/cbios_selftest_core.bin $(BUILD)/cbios_selftest.bin &: $(BUILD)/cbios_s
 
 # Alternate serial-console binaries, useful for existing PTY workflows.
 # The on-disk resident layout and boot-drive patch offset stay unchanged.
-$(BUILD)/cbios_serial.bin: src/cbios.asm src/cbios_local_console.inc src/cbios_ansi.inc src/cbios_hdd.inc src/cbios_track_cache.inc $(CBIOS_CONFIG) | $(BUILD)
-	$(NASM) $(CBIOS_FLAGS) -f bin -DCONSOLE_LOCAL=0 $< -o $@
+$(BUILD)/cbios_serial.bin: src/cbios.asm src/cbios_local_console.inc src/cbios_ansi.inc src/cbios_hdd.inc src/cbios_track_cache.inc | $(BUILD)
+	$(NASM) $(NASM_FLAGS) -f bin -DCONSOLE_LOCAL=0 $< -o $@
 
 $(BUILD)/bootrom.bin: src/bootrom.asm | $(BUILD)
 	$(NASM) $(NASM_FLAGS) -f bin $< -o $@
@@ -148,8 +129,8 @@ HDD_MODEL ?= m2233b
 hdd_image_force:
 
 
-$(BUILD)/cbios_hdd.bin: src/cbios.asm src/cbios_local_console.inc src/cbios_ansi.inc src/cbios_hdd.inc src/cbios_track_cache.inc $(CBIOS_CONFIG) | $(BUILD)
-	$(NASM) $(CBIOS_FLAGS) -f bin -DBOOT_DRIVE=8 $< -o $@
+$(BUILD)/cbios_hdd.bin: src/cbios.asm src/cbios_local_console.inc src/cbios_ansi.inc src/cbios_hdd.inc src/cbios_track_cache.inc | $(BUILD)
+	$(NASM) $(NASM_FLAGS) -f bin -DBOOT_DRIVE=8 $< -o $@
 
 $(BUILD)/ipl_hdd.bin: src/ipl_hdd.asm src/hdd_boot_io.inc | $(BUILD)
 	$(NASM) $(NASM_FLAGS) -f bin $< -o $@

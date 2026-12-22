@@ -67,7 +67,12 @@ assert "\n    hlt" not in wait.lower()
 assert "sti\n    nop\n    db 0x87,0xdb,0x87,0xd2" in wait
 assert "pushf\n    cli" in wait and "popf" in wait
 assert "MULTI_SECTOR ?= 0" in makefile
-assert "CONSOLE_IRQ ?= 1" in makefile
+# The polling-only compatibility profile is gone: the IRQ keyboard
+# path (with its runtime INKEY2 fallback) is always assembled.
+assert "CONSOLE_IRQ" not in makefile
+assert "boot-compat" not in makefile
+assert "CONSOLE_IRQ" not in local
+assert "call local_irq_init" in cbios
 
 # The current HDD boot path loads the 512-byte on-disk IPL, then
 # transfers control to CBIOS. It no longer builds a separate HDD reset ROM.

@@ -164,7 +164,6 @@ local_poll:
     clc
     ret
 .fetch:
-%if CONSOLE_IRQ
     cmp byte [local_irq_enabled],0
     je .poll_raw
     push bx
@@ -192,7 +191,6 @@ local_poll:
     pop bx
     jmp .done
 .poll_raw:
-%endif
     xor ah,ah
     mov al,SUB_INKEY2
     call local_subcall
@@ -264,7 +262,6 @@ local_conin:
     call local_poll
     jc .wait
     cmp byte [local_key_valid],0
-%if CONSOLE_IRQ
     jne .ready
     cmp byte [local_irq_enabled],0
     je .wait
@@ -285,9 +282,6 @@ local_conin:
     popf
     jmp .wait
 .ready:
-%else
-    je .wait
-%endif
     mov al,[local_key_byte]
     mov byte [local_key_valid],0
     clc
@@ -299,7 +293,6 @@ local_seq_count   db 0
 local_seq_first   db 0
 local_seq_second  db 0
 
-%if CONSOLE_IRQ
 ; The boot ROM initializes PIC base 08h, single 8259 at ports 00/01.
 ; Reserve 35 bytes of the BIOS work area, not the on-disk CBIOS.
 local_irq_fifo equ BIOS_WORK+256
@@ -395,4 +388,3 @@ local_irq_handler:
     pop bx
     pop ax
     iret
-%endif

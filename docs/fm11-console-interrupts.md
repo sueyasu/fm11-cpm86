@@ -221,8 +221,10 @@ CRT CONIN waits using CLI, an empty recheck, STI/HLT, and restores FLAGS.
 UC1 still polls USART status; TTY/BAT retain the serial implementation.
 Notification is enabled at cold boot, including serial-default builds,
 and remains enabled during IOBYTE changes and WBOOT. No simultaneous
-INKEY2 polling is performed in notification mode. CONSOLE_IRQ=0 retains
-the original polling path (also the default for CBIOS_SELFTEST).
+INKEY2 polling is performed in notification mode; if enabling
+notification fails, input falls back to INKEY2 polling at runtime.
+The former polling-only compatibility build (CONSOLE_IRQ=0) has been
+removed.
 Native cooked cursor codes 1Eh/1Fh/1Dh/1Ch are translated to ANSI arrows;
 literal control characters with those codes cannot be distinguished.
 Extended PF events are acknowledged but ignored. BREAK on FD04 is not

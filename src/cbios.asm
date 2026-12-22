@@ -28,13 +28,6 @@ BIOS_SIZE    equ 0x1900
 %define CONSOLE_LOCAL 1
 %endif
 %endif
-%ifndef CONSOLE_IRQ
-%ifdef CBIOS_SELFTEST
-%define CONSOLE_IRQ 0
-%else
-%define CONSOLE_IRQ 1
-%endif
-%endif
 BIOS_WORK    equ 0x3E00
 BIOS_STACK   equ BIOS_WORK+0x0200 ; 0400h:4000h ends below disk workspace
 DISK_WORK_BASE equ BIOS_STACK    ; 0400h:4000h = physical 08000h
@@ -141,9 +134,7 @@ INIT:
     mov al,0x0b            ; native home
     call local_putc
 %endif
-%if CONSOLE_IRQ
     call local_irq_init
-%endif
     sti
     call print_startup
     ; Restore the CCP cold-entry drive after console output.

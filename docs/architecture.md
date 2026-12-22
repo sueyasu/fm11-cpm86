@@ -31,9 +31,8 @@ the 32-byte tail after the stubs holds `resolve_boot_drive`
 
 | Configuration | CBIOS used | Padding before stubs |
 |---|---:|---:|
-| Default (MULTI_SECTOR=0, CONSOLE_IRQ=1) | 0x1415 (5,141) | 1,219 |
+| Default (MULTI_SECTOR=0) | 0x1415 (5,141) | 1,219 |
 | MULTI_SECTOR=1 | 0x1427 (5,159) | 1,201 |
-| CONSOLE_IRQ=0 | 0x1323 (4,899) | 1,461 |
 | Serial console (CONSOLE_LOCAL=0) | 0x13ED (5,101) | 1,259 |
 
 ## Cold-boot RAM detection and CP/M-86 Memory Region Table
