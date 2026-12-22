@@ -16,11 +16,24 @@ BIOS entry without relying on PC-9801 INT 1Bh.
 
 The existing `pc98_cpm86` resident image has a 0x2500-byte externally
 provided CCP/BDOS core followed by BIOS at offset 2500h, using a 0x1900
-byte BIOS area. This project initially reserves the same offsets and
-retains the CBIOS 21-entry jump table, 
+byte BIOS area. This project reserves the same offsets and retains
+the CBIOS 21-entry jump table.
 The 2D and 2HD disk IPLs load this resident image at segment
 0400h and enters CBIOS INIT at 0400:2500. The initial BIOS stack tops
-out at 0400:4000 (physical 08000h), below the TPA base at segment 0800h. The CCP/BDOS boot has been verified in the emulator.
+out at 0400:4000 (physical 08000h), just below the disk workspace. The CCP/BDOS boot has been verified in the emulator.
+
+The fixed FAR stubs sit at the end of the 0x1900-byte slot; the bytes
+between `bios_used_end` and those stubs are padding kept as room for
+future expansion, not a size target. Measured at REF86-4 from the
+NASM listing (`bios_used_end` offset and the padding `times` count);
+the 32-byte tail after the stubs holds `resolve_boot_drive`
+(24 bytes, 8 bytes spare) in every configuration:
+
+| Configuration | CBIOS used | Padding before stubs |
+|---|---:|---:|
+| Default (MULTI_SECTOR=0) | 0x1415 (5,141) | 1,219 |
+| MULTI_SECTOR=1 | 0x1427 (5,159) | 1,201 |
+| Serial console (CONSOLE_LOCAL=0) | 0x13ED (5,101) | 1,259 |
 
 ## Cold-boot RAM detection and CP/M-86 Memory Region Table
 
@@ -34,7 +47,7 @@ that are multiples of 8 KiB (including 192 KiB).
 The probe uses a saved byte at physical `0000:0500` and a matching
 offset in each candidate 8 KiB window (first `1000:0500`, last
 `FE00:0500`). These addresses avoid both the resident CP/M system
-(physical 04000h-07FFFh) and the reset ROM (physical FF000h-FFFFFh).
+(physical 04000h-083FFh) and the reset ROM (physical FF000h-FFFFFh).
 Each candidate must read back **both 55h and AAh** without modifying
 the anchor (which is held at 5Ah). The first failed readback **or**
 the first mirror marks the end of usable contiguous RAM. Both the
@@ -48,24 +61,31 @@ configurations. Other electrical open-bus behaviors still require
 testing on real hardware.
 
 `GETSEGT` still returns a pointer in BX to the existing one-entry
-Memory Region Table (MRT).  `INIT` updates only its length; the region
-always begins at segment 0800h (physical 08000h).  The resident
-CCP/BDOS/CBIOS and stack are below this boundary.
+Memory Region Table (MRT). After RAM detection, `init_disk_work`
+reserves and clears 1 KiB at physical 08000h–083FFh (0400:4000–43FF).
+The shared directory buffer (128 bytes), eight CSVs (128 bytes total)
+and nine ALVs (718 bytes total) occupy 974 bytes of this RAM-only
+area. Their DPH pointers remain near offsets in the resident segment;
+the DPH/DPB layout, per-drive ownership and HDD capacity are unchanged.
+No workspace bytes are stored in the CBIOS image. INIT advances the MRT
+start to 0840h and subtracts the reservation from its length, then
+`cache_init` reserves the two existing 8 KiB windows at the top.
+Warm boot never clears or reallocates this workspace.
 
 | Installed RAM | TPA region segment | Length (paragraphs) | TPA size |
 | --- | --- | --- | --- |
-| 128 KiB | 0800h | 1400h | 80 KiB |
-| 256 KiB | 0800h | 3400h | 208 KiB |
-| 384 KiB | 0800h | 5400h | 336 KiB |
-| 512 KiB | 0800h | 7400h | 464 KiB |
-| 640 KiB | 0800h | 9400h | 592 KiB |
-| 768 KiB | 0800h | B400h | 720 KiB |
-| 896 KiB | 0800h | D400h | 848 KiB |
-| 1024 KiB | 0800h | F300h | 972 KiB |
+| 128 KiB | 0840h | 13C0h | 79 KiB |
+| 256 KiB | 0840h | 33C0h | 207 KiB |
+| 384 KiB | 0840h | 53C0h | 335 KiB |
+| 512 KiB | 0840h | 73C0h | 463 KiB |
+| 640 KiB | 0840h | 93C0h | 591 KiB |
+| 768 KiB | 0840h | B3C0h | 719 KiB |
+| 896 KiB | 0840h | D3C0h | 847 KiB |
+| 1024 KiB | 0840h | F2C0h | 971 KiB |
 
 At 1024 KiB, the upper physical FF000h-FFFFFh is overlaid by the
-8088 reset ROM.  Thus the MRT stops at segment FF00h instead of
-extending to the 1 MiB address-space boundary.  The 113-capacity test (mirrored, zero-filled and FFh open-bus models) is
+8088 reset ROM.  Thus the usable RAM (before cache reservation) stops at segment FF00h
+instead of extending to the 1 MiB address-space boundary.  The 113-capacity test (mirrored, zero-filled and FFh open-bus models) is
 `python3 tests/check_ram_mrt.py build/cbios.bin` (also run by
 `make test`).
 
@@ -136,8 +156,9 @@ and the 64-entry empty CP/M directory starts after four reserved side-tracks.
 The 128-byte READ/WRITE and read-modify-write paths have passed dedicated
 emulator diagnostics. File-level operation has also been exercised in the emulator.
 
-The initial 2D physical-sector transport is now present in `src/cbios.asm`
-as `fdc2d_read` and `fdc2d_write`.  Both use the Mini FDC registers
+The 2D physical-sector transport is present in `src/cbios.asm`
+as `fdc2d_read` and `fdc2d_write`, sharing `fdc2d_transfer` with the
+2HD standard-FDC path.  Both use the Mini FDC registers
 FD18h/FD19h/FD1Ah/FD1Ch/FD1Dh and 8237 channel 0 (10h/11h/18h/1Ah/
 1Bh/1Ch/20h).  The transfer is exactly 256 bytes into or out of the
 BIOS-local `fdc2d_buffer`.  Entry registers are AL=drive, CH=cylinder,
@@ -148,9 +169,10 @@ and masks CH0 on return. DMA CH0 is owned exclusively during the call.
 **Logical I/O and track write-back cache:** CP/M-86 `READ`/`WRITE`
 use 128-byte records (2D: 32 per logical side-track; 2HD: 52;
 HDD: 64). The physical sector is `record / 2` and the half-sector
-offset is `(record & 1) * 128`. The physical transport remains
-unchanged: `fdc2d_read/write` and `hdd_read/write` issue 256-byte
-DMA operations via the resident `fdc2d_buffer`.
+offset is `(record & 1) * 128`. Single-sector fills and
+read/modify/write go through the resident 256-byte `fdc2d_buffer`
+bounce buffer; dirty write-back runs and HDD transfers DMA directly
+between the cache window and the controller.
 
 `src/cbios_track_cache.inc` implements **two shared 8 KiB windows**.
 Each window holds one logical side/head-track, identified by CP/M drive
@@ -158,8 +180,8 @@ and track. Per-window **32-bit valid and dirty bitmaps** track physical
 sectors individually; only accessed sectors are loaded, and only dirty
 sectors are written on flush. The windows are allocated at the top of
 the detected RAM and removed from the MRT TPA during `INIT`.
-Thus 128 KiB RAM has **80 KiB TPA** instead of 96 KiB, and 1 MiB
-(with the 4 KiB ROM overlay) has **972 KiB TPA** instead of 988 KiB.
+Including the 1 KiB low disk workspace, 128 KiB RAM has **79 KiB TPA**,
+and 1 MiB (with the 4 KiB ROM overlay) has **971 KiB TPA**.
 Two windows let PIP alternate between source and destination tracks
 without replacing either window.
 
@@ -178,17 +200,47 @@ WRITE type `CL=2` (first record of unallocated block) still reads the
 256-byte physical sector before modifying it, so its other half
 remains intact.
 
+Both cache directions share a 256-byte sector-copy routine and the
+physical READ/WRITE wrapper shares CHS conversion and register preservation.
+A cache miss reuses its bitmap index and marks a sector valid only after
+successful hardware READ and copy. During a window flush the caller's
+drive, track and record are saved once on the stack and restored on
+both success and failure. Only successfully written runs clear dirty
+bits; the cache allocation and directory-commit policies are unchanged.
+
 **Private cache API:** Fixed FAR entries at 0400:3DD8 (CACHE_SYNC)
 and 0400:3DDC (CACHE_RESET) return CF=1 on failure. CACHE_RESET
 invalidates windows only after successful synchronization. FORMAT calls
 CACHE_RESET before direct disk I/O. Media changes still require the
 operator to follow the procedure in the main README.
 
-Physical FDD READ/WRITE attempts are limited to ten and MDC attempts
-to three, including the initial command. DMA is reprogrammed for each
-attempt. A controller that remains busy/not command-ready terminates
-the operation without another command. No controller reset or FDD
-recalibration is performed.
+Physical FDD READ/WRITE attempts are limited to three and MDC attempts
+to three, including the initial command. Both transports use the same
+retry counter and 8237 DMA helpers (physical address, register setup,
+mask/unmask, selected-channel terminal count). DMA is reprogrammed for each
+attempt. Floppy Type II READ/WRITE use separate error masks; WRITE-protect
+terminates the write retry loop immediately. FDC Type I positioning and
+MDC result/command-ready handling remain controller-specific. The nine
+supported MDC geometries are described by a model/head/cylinder table.
+MDC commands (SENSE, SET CMASK and transfers) are issued only after a
+bounded command-ready wait that first drains any stale result phase left
+by a timed-out command, so a late result is never read as the next
+command's result; a controller that never becomes command-ready
+terminates the operation without another command. Failed FDD attempts
+mask DMA, issue FORCE INTERRUPT and forget the physical cylinder
+(RESTORE on the next attempt); the WRITE write-protect pre-check does
+the same once if the FDC is still BUSY after its idle wait, before
+touching any cache window. No MDC reset is performed.
+
+FORMAT (`command/FORMAT.A86`) bypasses CBIOS and drives the FDC/MDC
+directly, so it carries the same controller discipline in its own
+code: READ/WRITE/WRITE TRACK status masks match CBIOS, MDC commands
+wait for command-ready and drain stale results first, a BUSY-stuck
+FDC gets one FORCE INTERRUPT recovery during positioning, and a
+write-protected or not-ready floppy target is rejected before the
+first WRITE TRACK. Its transfers stay single-attempt, like the
+CP/M-80/CP/M 3 RAW service; CACHE_RESET before and after keeps CBIOS
+cache and position state consistent.
 
 `make test` checks the source invariants and fixed CBIOS image layout;
 the optional CBIOS self-test additionally checks two-window retention,
@@ -212,17 +264,19 @@ including cache write-back to a drive other than the current BDOS drive.
 **2HD implementation:** Standard-FDC drives 0..3 use DMA channel 1,
 FD30h..FD35h, 26 physical sectors per side-track and 52 CP/M records.
 The 2HD DPB uses 4-KiB blocks (DSM=242, EXM=3), four reserved
-side-tracks and separate CSV/ALV for E:..H:. Physical sector I/O uses
-the same 256-byte bounce and 128-byte read/modify/write paths as 2D.
+side-tracks and separate CSV/ALV for E:..H:.
 The 2HD boot image has 26x128-byte FM records on C0/H0, a 512-byte
 IPL, and 62x256-byte resident sectors from C0/H1 onward. The 2HD
-CBIOS variant starts the CCP on E: rather than A:.
+CBIOS variant starts the CCP on E: rather than A:. Physical sector
+I/O shares the 2D transport, bounce buffer and read/modify/write
+paths; only the controller, DMA channel and geometry differ.
 
-**Limitations:** Full emulator runtime verification of all nine drives
-and real hardware still needs to be performed. The track cache does not
-provide automatic media-change detection or coordination with direct
-controller access, and only two tracks are resident at once. The DMA
-bounce buffer is checked against 8237 64 KiB page boundaries, and the
+**Limitations:** Boot and file-level operation are verified in the
+fm11-emulator; full verification of all nine drives and real hardware
+still needs to be performed. The track cache does not provide
+automatic media-change detection or coordination with direct
+controller access, and only two tracks are resident at once. DMA
+buffers are checked against 8237 64 KiB page boundaries, and the
 caller DMA offset is checked for 128-byte wrapping.
 
 2D, 2HD and whole-HDD boot images are supported. Testing every drive and original hardware configuration remains necessary.

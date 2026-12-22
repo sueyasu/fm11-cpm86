@@ -1,7 +1,8 @@
 ; FM-11 CP/M-86 v1.1 experimental CBIOS.
 ; Resident core ABI and vector layout originate from sueyasu/pc98_cpm86.
 ; A:..D: 2D, E:..H: 2HD, I: whole MDC HDD, 128-byte records.
-; IPL/cold-boot and file-level CP/M-86 compatibility are not yet verified.
+; IPL/cold-boot and file-level operation are verified in the
+; fm11-emulator; real hardware verification is still pending.
 cpu 8086
 bits 16
 %ifndef CBIOS_EMBEDDED
@@ -27,15 +28,12 @@ BIOS_SIZE    equ 0x1900
 %define CONSOLE_LOCAL 1
 %endif
 %endif
-%ifndef CONSOLE_IRQ
-%ifdef CBIOS_SELFTEST
-%define CONSOLE_IRQ 0
-%else
-%define CONSOLE_IRQ 1
-%endif
-%endif
 BIOS_WORK    equ 0x3E00
-BIOS_STACK   equ BIOS_WORK+0x0200 ; 0400h:4000h ends below TPA 0800h
+BIOS_STACK   equ BIOS_WORK+0x0200 ; 0400h:4000h ends below disk workspace
+DISK_WORK_BASE equ BIOS_STACK    ; 0400h:4000h = physical 08000h
+DISK_WORK_SIZE equ 0x0400       ; 1 KiB, reserved during INIT
+DISK_WORK_PARAS equ DISK_WORK_SIZE/16
+TPA_START_SEG equ 0x0800+DISK_WORK_PARAS
 ; 3E00..3EFF DMA scratch; 3F00..3F22 IRQ FIFO/state;
 ; 3F23..3FFF available for the cold-start stack (221 bytes).
 BDOS_INT     equ 0x00E0
@@ -108,9 +106,10 @@ INIT:
     ; Before giving BDOS the memory region table, detect installed RAM.
     ; Keep 0400h:0000h-3FFFh resident and all probing side-effect-free.
     call init_mrt
+    call init_disk_work         ; reserve low workspace before publishing MRT
     call cache_init             ; reserve two 8 KiB windows above TPA
     ; Preserve the existing on-disk BOOT_DRIVE patch offset in both builds.
-    times 6 nop
+    times 3 nop
 
     ; Match the CP/M-86 v1.1 cold-start ABI from pc98_cpm86:
     ; BDOS CURDRV resides at offset 24B7h in the common system segment.
@@ -135,9 +134,7 @@ INIT:
     mov al,0x0b            ; native home
     call local_putc
 %endif
-%if CONSOLE_IRQ
     call local_irq_init
-%endif
     sti
     call print_startup
     ; Restore the CCP cold-entry drive after console output.
@@ -163,14 +160,7 @@ WBOOT:
     cld
     mov byte [ansi_state],0   ; discard any incomplete escape sequence
     mov si,wboot_sync_error_msg
-.report:
-    lodsb
-    test al,al
-    jz .stop
-    mov cl,al
-    call CONOUT              ; use the current IOBYTE console routing
-    jmp .report
-.stop:
+    call console_puts        ; use the current IOBYTE console routing
     cli
 .halt:
     hlt
@@ -309,17 +299,14 @@ LISTST:
     ret
 
 serial_putc:
-    push ax
     push dx
+    push ax
     mov dx,SER_STATUS
 .wait:
     in al,dx
     test al,SER_TX_READY
     jz .wait
-    pop dx
     pop ax
-    ; DX is still needed for data-port OUT: preserve it until return.
-    push dx
     mov dx,SER_DATA
     out dx,al
     pop dx
@@ -348,15 +335,6 @@ serial_putc_mirror:
     pop dx
     pop cx
     pop ax
-    ret
-
-serial_puts:
-    lodsb
-    test al,al
-    jz .done
-    call serial_putc
-    jmp serial_puts
-.done:
     ret
 
 HOME:
@@ -500,6 +478,8 @@ rw_2d:
     ; Directory metadata must never precede dirty file data on disk.
     test bp,0x0100
     jz .load
+    call fdc_check_write
+    jc .error
     cmp byte [cache_write_type],1
     jne .load
     call cache_flush_all
@@ -591,8 +571,8 @@ GETSEGT:
 ; Restore the byte at both addresses even if the probe aliases RAM,
 ; with DS/ES and all caller-visible registers preserved.
 ;
-; MRT entry is one region beginning at segment 0800h (physical 08000h).
-; It ends at installed RAM's boundary, or FF000h for a full 1 MiB.
+; Before reserving disk work and cache, the MRT length is measured
+; from segment 0800h to installed RAM's boundary (FF000h for 1 MiB).
 RAM_PROBE_OFF equ 0x0500
 init_mrt:
     push ax
@@ -636,7 +616,7 @@ init_mrt:
     mov word [cs:ram_kib],1024
     jmp short .done
 .found:
-    ; BX holds the boundary in paragraphs.  TPA starts at 0800h.
+    ; BX holds the boundary in paragraphs, before workspace reservation.
     sub bx,0x0800
     mov [cs:mrt_tpa_len],bx
     add bx,0x0800
@@ -666,7 +646,7 @@ ram_msg db 13,10,'        RAM ',0
 tpa_msg db 'KiB / TPA ',0
 kib_crlf_msg db 'KiB',13,10,13,10,0
 ram_kib dw 0
-wboot_sync_error_msg db 13,10,'WBOOT: disk cache write-back failed. System halted.',13,10,0
+wboot_sync_error_msg db 13,10,'Cache flush error',13,10,0
 cur_disk db 0
 iobyte db 0                ; initialized in INIT; full byte kept for STAT
 uc1_next db 0              ; 0=local, 1=serial; tie-break preference
@@ -680,21 +660,21 @@ dma_seg dw 0
 ; Entry for both functions:
 ;   AL = CP/M drive 0..7; CH = cylinder; DH = head;
 ;   CL = physical sector number. 2D uses CH0/FD18, 2HD CH1/FD30.
-;   Fixed DMA buffer = CS:fdc2d_buffer; preserves all general registers.
+;   Fixed DMA buffer = CS:fdc2d_buffer; AH is mode scratch, all other
+;   general registers are preserved.
 ; Return CF=0 for one complete 256-byte transfer, CF=1 on error.
 ;
 ; These are physical 256-byte transfers used by the CP/M-86
 ; READ/WRITE entries above. Only the selected DMA channel is programmed.
 ; ----------------------------------------------------------------------
 fdc2d_read:
-    mov byte [fdc_run],0
     mov ah,0x44              ; CH0, single, I/O -> memory
-    jmp fdc2d_transfer
+    jmp short fdc_single
 
 fdc2d_write:
-    mov byte [fdc_run],0
     mov ah,0x48              ; CH0, single, memory -> I/O
-
+fdc_single:
+    mov byte [fdc_run],0
     jmp short fdc2d_transfer
 ; AL=drive, CH=cylinder, CL=sector (1-based), DH=head.
 ; Cache caller supplies physical DMA bank/offset and run length.
@@ -711,7 +691,6 @@ fdc2d_transfer:
     mov bp,dx                ; preserve head in DH before DX becomes I/O port
 
     mov bx,ax                ; BL=logical drive, BH=8237 CH0 mode
-    mov byte [fdc_channel],0
     cmp bl,8
     jae .invalid
     cmp dh,1
@@ -720,8 +699,6 @@ fdc2d_transfer:
     jb .invalid
     cmp bl,4
     jb .validate_2d
-    sub bl,4                 ; E:..H: -> standard FDC units 0..3
-    mov byte [fdc_channel],1
     inc bh                   ; CH0 mode 44/48 -> CH1 45/49
     cmp ch,77
     jae .invalid
@@ -737,37 +714,12 @@ fdc2d_transfer:
 .invalid:
     jmp .bad               ; 8086 conditional branches have 8-bit reach
 .validated:
-    mov byte [fdc_attempts],10
-.retry:
-    ; The polling loop consumes CX; keep the original cylinder/sector.
-    push cx
-    call .attempt
-    pop cx
-    jc .retry_failed
+    call disk_retry
     jmp .restore
-.retry_failed:
-    call fdc_position_index
-    mov byte [fdc_cylinder+si],0xff ; re-home after any failed attempt
-    dec byte [fdc_attempts]
-    jz .give_up
-    ; Do not issue another command while the controller is transferring.
-    mov dx,0xfd18
-    cmp byte [fdc_channel],0
-    je .retry_status
-    mov dl,0x30
-.retry_status:
-    in al,dx
-    test al,0x03            ; BUSY or DRQ: do not interrupt a live transfer
-    jz .retry
-.give_up:
-    jmp .bad
 
 .attempt:
     ; Type I commands must never run with the selected DMA channel enabled.
-    mov dx,0x1a
-    mov al,4
-    add al,[fdc_channel]
-    out dx,al
+    call dma_mask
     call fdc_seek
     jnc .positioned
     ret
@@ -777,10 +729,8 @@ fdc2d_transfer:
     ; Convert the real-mode CS:offset into an 8237 bank:offset address.
     ; 256-byte transfer must not cross a 64 KiB DMA page boundary.
     mov ax,cs
-    mov si,16
-    mul si                   ; DX:AX = CS * 16
-    add ax,fdc2d_buffer
-    adc dx,0
+    mov di,fdc2d_buffer
+    call dma_linear
     cmp ax,0xff00
     jbe .dma_ok
     stc
@@ -799,134 +749,75 @@ fdc2d_transfer:
     xor al,al
     dec ax
 .dma_count_ready:
-    push ax
-
-    mov dx,0x1c             ; reset 8237 address/count flip-flop
-    xor al,al
-    out dx,al
-
-    mov dx,0x10             ; CH0 address=10h, CH1 address=12h
-    cmp byte [fdc_channel],0
-    je .address_port
-    mov dl,0x12
-.address_port:
-    mov ax,si
-    out dx,al
-    mov al,ah
-    out dx,al
-
-    mov dx,0x11             ; CH0 count=11h, CH1 count=13h
-    cmp byte [fdc_channel],0
-    je .count_port
-    mov dl,0x13
-.count_port:
-    pop ax
-    out dx,al
-    mov al,ah
-    out dx,al
-
-    mov dx,0x20             ; CH0 bank=20h, CH1 bank=21h
-    cmp byte [fdc_channel],0
-    je .bank_port
-    mov dl,0x21
-.bank_port:
-    mov ax,di
-    out dx,al
-    mov dx,0x1b             ; transfer direction, selected single mode
-    mov al,bh
-    out dx,al
-    mov dx,0x18             ; discard any previous terminal-count latch
-    in al,dx
+    call dma_program
 
     mov dx,0xfd1a           ; sector register; track set by fdc_seek
-    cmp byte [fdc_channel],0
+    test bh,1
     je .sector_port
     mov dl,0x32
 .sector_port:
     mov al,cl
     out dx,al
-    mov dx,0xfd1c           ; FD1C or FD34: side
-    cmp byte [fdc_channel],0
-    je .side_port
-    mov dl,0x34
-.side_port:
     mov ax,bp                ; original caller DH, not port high byte FDh
     mov al,ah
-    out dx,al
-    inc dx                  ; FD1D: physical drive
-    mov al,bl
-    out dx,al
+    mov dx,0xfd1c           ; FD1C or FD34: side
+    test bh,1                ; 8237 mode bit 0 = standard FDC channel
+    jz .side_ready
+    mov dl,0x34
+    or ah,ch                 ; C0/H0 is FM; all other tracks MFM
+    jz .side_ready
+    or al,0x40
+.side_ready:
+    out dx,al                ; drive already selected by fdc_seek
 
-    mov dx,0x1a             ; unmask selected channel
-    mov al,[fdc_channel]
-    out dx,al
+    call dma_unmask
     mov dx,0xfd18
-    cmp byte [fdc_channel],0
+    test bh,1
     je .command_port
     mov dl,0x30
 .command_port:
-    mov al,0x80
-    cmp bh,0x44
-    je .start
-    cmp bh,0x45
-    je .start
-    mov al,0xa0
+    mov ax,0x9c80           ; READ SECTOR + Type II read error mask
+    test bh,0x08            ; 8237 memory -> I/O for WRITE
+    jz .start
+    mov ax,0xfca0           ; WRITE SECTOR + Type II write error mask
 .start:
     cmp byte [fdc_run],1
     jbe .issue_now
     or al,0x10
 .issue_now:
     out dx,al
+    mov cx,16               ; allow command/status synchronization
+.command_delay:
+    loop .command_delay
 
-    ; Poll until FDC no longer indicates a transfer in progress.
-    ; Fail closed on controller error and on a bounded poll timeout.
+    ; Poll with the command-specific error mask; AH survives IN AL.
     push bx
     mov bx,8
 .poll_again:
     mov cx,0xffff
 .poll:
     in al,dx
-    test al,0x10            ; Mini FDC error
+    test al,ah
     jnz .poll_failed
-    test al,0x03            ; BUSY (bit 0) or DRQ (bit 1)
+    test al,0x03            ; BUSY or DRQ
     jz .poll_done
     loop .poll
     dec bx
     jnz .poll_again
 .poll_failed:
     pop bx
-    ; Abort incomplete commands before the next retry.
-    mov al,0xd0
-    out dx,al
-    jmp .fail
+    and al,ah
+    test al,0x40            ; write protected (only on write commands)
+    jz .fail
+    mov byte [disk_attempts],1 ; stop after this failure
+.fail:
+    stc                     ; caller masks DMA and aborts
+    ret
 .poll_done:
     pop bx
-
-.status_done:
-    or al,al                ; success requires status = 0
-    jnz .fail
-    mov dx,0x18
-    in al,dx                ; 8237 terminal count (CH0=bit0, CH1=bit1)
-    cmp byte [fdc_channel],0
-    je .check_tc0
-    test al,2
-    jz .fail
-    jmp .tc_ok
-.check_tc0:
-    test al,1
-    jz .fail
-.tc_ok:
+    call dma_terminal
+    jz .fail                ; selected DMA channel did not reach TC
     clc
-    jmp .finish
-.fail:
-    stc
-.finish:
-    pushf
-    mov dx,0x1a             ; leave selected DMA channel masked
-    mov al,4
-    add al,[fdc_channel]
-    out dx,al
-    popf
     ret
 .bad:
     stc
@@ -940,31 +831,37 @@ fdc2d_transfer:
     pop ax
     ret
 
-; BL = physical unit, BH = 8237 mode (bit 0 is controller channel).
-; SI = position-table index, independent of the requested CP/M drive.
+; BL = logical drive 0..7; BH encodes DMA mode/channel.
+; SI = independent position-table index for the selected physical drive.
 fdc_position_index:
     mov si,bx
-    and si,3
-    test bh,1
-    jz .done
-    add si,4
-.done:
+    and si,7
     ret
 
-; CH = desired cylinder, BL = unit, BH = DMA mode.
+; AL = logical drive 0..7. Select unit, enable mini-FDC motor.
+; Returns DX = command/status port (FD18 or FD30).
+fdc_select:
+    mov dx,0xfd1d
+    test al,4
+    jnz .standard
+    or al,0x80
+    jmp short .select
+.standard:
+    and al,3
+    mov dl,0x35
+.select:
+    out dx,al
+    sub dx,5
+    ret
+
+; CH = desired cylinder, BL = logical drive, BH = DMA mode.
 ; Preserve BX/CX/BP; only AX/DX/SI are scratch. DMA is masked by caller.
 ; Each controller has one TRACK register shared by its four drives;
 ; restore the selected drive's saved position BEFORE issuing SEEK.
 fdc_seek:
     call fdc_position_index
-    mov dx,0xfd1d
-    cmp byte [fdc_channel],0
-    je .select
-    mov dl,0x35
-.select:
     mov al,bl
-    out dx,al
-    sub dx,5                 ; FD18/FD30 command/status
+    call fdc_select
     call fdc_wait_idle
     jc .done
     mov al,[fdc_cylinder+si]
@@ -1011,6 +908,47 @@ fdc_type1:
 .done:
     ret
 
+; Obtain Type-I status without moving the head. D0 when idle does
+; not raise INTRQ. Never change a cache window before this check.
+; CF=1 on error; report WP here, through the active IOBYTE console.
+; Clobbers AX/BX/CX/DX/SI. A controller still BUSY after the full
+; idle wait gets one FORCE INTERRUPT recovery, as on the physical
+; transfer path; without it every WRITE would repeat the long
+; timeout and fail, while a READ could still recover the FDC.
+fdc_check_write:
+    mov al,[cur_disk]
+    cmp al,8
+    jae .ok                 ; HDD is not an MB8877A
+    call fdc_select
+    call fdc_wait_idle
+    jnc .idle
+    mov bl,[cur_disk]
+    mov bh,bl
+    mov cl,2
+    shr bh,cl               ; BH bit 0 = standard FDC (E:..H:)
+    call fdc_recover        ; mask DMA, forget cylinder, D0; DX=port
+    call fdc_wait_idle
+    jc .done
+.idle:
+    mov al,0xd0
+    out dx,al
+    mov cx,32               ; allow command/status synchronization
+.delay:
+    loop .delay
+    in al,dx
+    test al,0x40
+    jz .done
+    mov si,write_protect_msg
+    call console_puts
+    stc
+    ret
+.ok:
+    clc
+.done:
+    ret
+
+write_protect_msg db 13,10,"Write protected",13,10,0
+
 fdc_wait_idle:
     ; The timed FDC models physical head travel. A 0x1B SEEK can
     ; take 76 * 30 ms + settling (over two seconds on 2HD).
@@ -1038,10 +976,129 @@ fdc_wait_idle:
 ; Cold init and cache reset/media login must forget hardware positions.
 ; Keep registers and FLAGS unchanged (also used after direct-I/O utility).
 fdc_forget_all:
-    mov word [fdc_cylinder],0xffff
-    mov word [fdc_cylinder+2],0xffff
-    mov word [fdc_cylinder+4],0xffff
-    mov word [fdc_cylinder+6],0xffff
+    push ax
+    mov ax,0xffff
+    mov [fdc_cylinder],ax
+    mov [fdc_cylinder+2],ax
+    mov [fdc_cylinder+4],ax
+    mov [fdc_cylinder+6],ax
+    pop ax
+    ret
+
+; Controller-specific recovery. BH=mode, BL=logical drive 0..7.
+; Return DX=FDC status port. Keep original request in CX/BP/BX.
+fdc_recover:
+    call dma_mask
+    call fdc_position_index
+    mov byte [fdc_cylinder+si],0xff
+    mov dx,0xfd18
+    test bh,1
+    jz .abort
+    mov dl,0x30
+.abort:
+    mov al,0xd0
+    out dx,al
+    in al,dx
+    ret
+
+; All 8237 disk channels use the same mode encoding (BH, bits 1:0).
+; AX=segment, DI=offset -> DX:AX=physical address. No DMA I/O.
+dma_linear:
+    mov dx,16
+    mul dx
+    add ax,di
+    adc dx,0
+    ret
+
+; AX=byte count minus one, SI=address, DI=bank; caller masked channel.
+; Preserve BX/CX/SI/DI/BP, clobber AX/DX. Clear stale TC exactly once.
+dma_program:
+    push ax
+    xor al,al
+    out 0x1c,al
+    xor dx,dx
+    mov dl,bh
+    and dl,3
+    shl dl,1
+    add dl,0x10
+    mov ax,si
+    out dx,al
+    mov al,ah
+    out dx,al
+    inc dx
+    pop ax
+    out dx,al
+    mov al,ah
+    out dx,al
+    mov dl,bh
+    and dl,3
+    add dl,0x20
+    mov ax,di
+    out dx,al
+    mov al,bh
+    out 0x1b,al
+    in al,0x18
+    ret
+
+dma_mask:
+    mov al,bh
+    and al,3
+    or al,4
+    out 0x1a,al
+    ret
+
+dma_unmask:
+    mov al,bh
+    and al,3
+    out 0x1a,al
+    ret
+
+; Mask channel, consume TC once, ZF=0 iff selected channel completed.
+; Clobbers AL and CL; retry wrapper restores the original request.
+dma_terminal:
+    call dma_mask
+    in al,0x18
+    mov cl,bh
+    and cl,3
+    shr al,cl
+    test al,1
+    ret
+
+; Common retry counter. Both callbacks preserve BX/BP. The FDC may
+; consume CX and rebuild SI/DI; HDD keeps its computed DMA address.
+; FDC write protect ends the current retry loop. Never send FDC recovery
+; commands to the MDC; instead wait for it to become command-ready,
+; draining a result phase that arrived after hdd_wait timed out.
+disk_retry:
+    mov byte [disk_attempts],3
+.retry:
+    push cx
+    test bh,2
+    jnz .hdd
+    call fdc2d_transfer.attempt
+    jmp short .result
+.hdd:
+    call hdd_transfer_buffer.attempt
+.result:
+    pop cx
+    jnc .done
+    test bh,2
+    jnz .next
+    call fdc_recover
+.next:
+    dec byte [disk_attempts]
+    jz .bad
+    test bh,2
+    jnz .hdd_ready
+    call fdc_wait_idle
+    jnc .retry
+    jmp short .bad
+.hdd_ready:
+    call hdd_ready
+    jnc .retry
+.bad:
+    stc
+.done:
     ret
 
 %include "src/cbios_hdd.inc"
@@ -1054,8 +1111,7 @@ fdc_forget_all:
 fdc_run db 0
 fdc_run_addr dw 0
 fdc_run_bank db 0
-fdc_channel db 0
-fdc_attempts db 0
+disk_attempts db 0
 fdc_cylinder: times 8 db 0xff ; A:..H: unknown until RESTORE
 ; The bounce buffer is scratch RAM, not initialized resident data.
 fdc2d_buffer equ BIOS_WORK
@@ -1132,32 +1188,54 @@ dpb_hdd:
     dw 0                     ; no checksum vector on fixed disk
     dw 0                     ; OFF filled from heads
 
-dirbuf: times 128 db 0
-csv0: times 16 db 0
-csv1: times 16 db 0
-csv2: times 16 db 0
-csv3: times 16 db 0
-csv4: times 16 db 0
-csv5: times 16 db 0
-csv6: times 16 db 0
-csv7: times 16 db 0
-alv0: times 20 db 0
-alv1: times 20 db 0
-alv2: times 20 db 0
-alv3: times 20 db 0
-alv4: times 31 db 0
-alv5: times 31 db 0
-alv6: times 31 db 0
-alv7: times 31 db 0
-alv8: times 514 db 0        ; maximum ~4103 allocation blocks
+; Disk workspace addresses are near offsets in the resident segment.
+; The DPHs point to these RAM-only buffers, not to bytes in the image.
+; Keep each CSV/ALV private to its drive; HDD uses no CSV.
+dirbuf equ DISK_WORK_BASE
+csv0 equ dirbuf+128
+csv1 equ csv0+16
+csv2 equ csv1+16
+csv3 equ csv2+16
+csv4 equ csv3+16
+csv5 equ csv4+16
+csv6 equ csv5+16
+csv7 equ csv6+16
+alv0 equ csv7+16
+alv1 equ alv0+20
+alv2 equ alv1+20
+alv3 equ alv2+20
+alv4 equ alv3+20
+alv5 equ alv4+31
+alv6 equ alv5+31
+alv7 equ alv6+31
+alv8 equ alv7+31
+disk_work_end equ alv8+514     ; maximum ~4103 allocation blocks
+%if disk_work_end > DISK_WORK_BASE+DISK_WORK_SIZE
+%error "disk workspace (dirbuf/CSV/ALV) exceeds the 1 KiB reservation"
+%endif
 
-; CP/M-86 Memory Region Table (GETSEGT). INIT updates the length after
-; non-destructive physical RAM alias detection; 512 KiB is fallback.
+; CP/M-86 Memory Region Table (GETSEGT). INIT detects RAM, then
+; reserves disk workspace below and both cache windows above the TPA.
 mrt:
     db 1
+mrt_tpa_start:
     dw 0x0800
 mrt_tpa_len:
     dw 0x7800
+
+; Cold start only; DS=ES=CS, interrupts disabled. INIT has just
+; measured the available paragraphs from 0800h. Clear the entire
+; reservation (including padding), then remove it from the MRT.
+; Do not do this on WBOOT: BDOS owns the live CSV/ALV contents.
+init_disk_work:
+    cld
+    xor ax,ax
+    mov di,DISK_WORK_BASE
+    mov cx,DISK_WORK_SIZE/2
+    rep stosw
+    mov word [mrt_tpa_start],TPA_START_SEG
+    sub word [mrt_tpa_len],DISK_WORK_PARAS
+    ret
 
 ; Cold-start banner, using the selected console in both builds.
 print_startup:
@@ -1178,12 +1256,14 @@ print_startup:
 
 ; DS:SI = NUL-terminated text. CONOUT preserves CX/SI.
 console_puts:
+    cld
+.next:
     lodsb
     test al,al
     jz .done
     mov cl,al
     call CONOUT
-    jmp console_puts
+    jmp short .next
 .done:
     ret
 
@@ -1241,6 +1321,7 @@ CACHE_RESET:
 ; Keep the same 4-byte CALL near/RETF stubs as the PC-9801 BIOS.
 ; The fixed offsets are relative to the complete 0400:0000 resident,
 ; whose 0x2500-byte CCP/BDOS core precedes this 0x1900-byte CBIOS.
+bios_used_end:
 times (CACHE_SYNC_OFS - 0x2500) - ($ - bios_start) db 0
     call CACHE_SYNC
     retf

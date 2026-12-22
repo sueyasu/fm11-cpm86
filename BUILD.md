@@ -53,18 +53,14 @@ make boot-2hd
 
 2Dは40シリンダ、2ヘッド、16セクタ／トラック、256バイト／セクタ（320 KiB）です。2HDは77シリンダ、2ヘッド、26セクタ／トラックで、先頭の面トラックのみ128バイトFM、その他は256バイトMFMです。2HDのRAWは各物理セクタのデータをパディングなしで連結した1,021,696バイトの形式です。cpmtoolsでは付属のdiskdefs（offset 23296）を使用してください。旧256バイトスロット形式のRAWとは互換性がないため、旧イメージはD88から再変換するか、必要なファイルを退避してから再生成してください。起動用にはセクタ情報を保持するD88を推奨します。
 
-### シングルセクタDMA・ポーリングコンソール互換版
+### シングルセクタ／マルチセクタDMA
 
-通常版は `MULTI_SECTOR=0 CONSOLE_IRQ=1`（既定）で、IPL・CBIOSのFD書き戻し・FORMAT /SはシングルセクタDMAを使用します。キー入力は割り込みFIFO方式のまま、HLTに依存しない待機処理を使用します。`CONSOLE_IRQ=0` でポーリング入力に切り替えられます。`make boot-compat` は従来のポーリング入力版を別ディレクトリに生成します。比較用のマルチセクタ版は `make MULTI_SECTOR=1 boot-2d boot-2hd` で `build/multi/` に生成できます。自動再生成されるイメージ上のデータは事前に退避してください。
+既定は `MULTI_SECTOR=0` で、IPL・CBIOSのFD書き戻し・FORMAT /SはシングルセクタDMAを使用します。キー入力は割り込みFIFO方式で、HLTに依存しない待機処理を使用します（通知の有効化に失敗した場合はINKEY2ポーリングにフォールバックします）。比較用のマルチセクタ版は `make MULTI_SECTOR=1 boot-2d boot-2hd` で `build/multi/` に生成できます。自動再生成されるイメージ上のデータは事前に退避してください。
 
 ```sh
-# 同等のショートカット
-make boot-compat
 # 両構成の静的・構造テスト
 make test-variants
 ```
-
-互換版のD88/RAWは `build/compat/fm11_cpm86_2d_compat.{d88,raw}` と `build/compat/fm11_cpm86_2hd_compat.{d88,raw}` です。中間生成物とFORMAT.CMD用IPLテンプレートも分離するため、通常版との切替にcleanは不要です。トラックキャッシュ、HDDの転送方式、FDC WRITE TRACKによる物理フォーマットは変更しません。互換版のFORMAT.CMDは同じ構成のIPLを収録します。
 
 `make` 単独では起動ディスクは生成されません。
 

@@ -218,6 +218,7 @@ position_head:
     ; Keep the ROM-selected physical unit for every read/seek.
     mov dx,FDC_SIDE+1
     mov al,[cs:boot_unit]
+    or al,0x80               ; Mini-FDC motor on
     out dx,al
     mov dx,FDC_CMD
     call wait_type1_idle

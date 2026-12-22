@@ -72,9 +72,11 @@ entry:
     xor al,al
     out dx,al               ; head 0
     inc dx
-    out dx,al               ; drive 0
+    mov al,0x80
+    out dx,al               ; drive 0, motor on
 
     mov dx,0x1A
+    xor al,al
     out dx,al               ; unmask CH0
     mov dx,0xFD18
     mov al,0x80

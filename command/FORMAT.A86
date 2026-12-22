@@ -34,9 +34,7 @@ FMT_MAX        equ     FMT_TRACK2HD
 FMT_ALT        equ     FMT_TRACK2HD
 FMT_64K_LIMIT  equ     65536-FMT_MAX
 HDD_DRIVE      equ     8
-HDD_DMA_LIMIT  equ     0ff00h
 HDD_SPT        equ     32
-HDD_DMA_CH     equ     2
 
 cseg
 start:
@@ -172,6 +170,12 @@ fmt_floppy_ready:
         mov     al,Byte Ptr target_drive
         mov     Byte Ptr io_drive,al
         call    set_geometry
+        call    check_target_write
+        jnc     fmt_target_writable
+        mov     dx,offset msg_write_protected
+        call    puts
+        jmp     reset_exit
+fmt_target_writable:
         mov     dx,offset msg_format
         call    puts
         call    initialize_media
@@ -647,6 +651,7 @@ adv_done:
 ; 2HD: 77 cylinders, 2 sides, 26 IDs, 256 byte data, 10900 DMA bytes.
 ; C0/H0 on 2HD is FM with 128 byte records and N=0.
 initialize_media:
+        mov     Byte Ptr io_sector,1
         mov     Byte Ptr io_cyl,0
 fmt_cyl_loop:
         mov     Byte Ptr io_head,0
@@ -687,8 +692,8 @@ ctb_good:
 ; Fill the whole DMA stream with 4Eh gap bytes, then place
 ; address marks and CRC-generation tokens like NitrOS-9 format.
 ; Format pattern:
-;   00*5 FE C H R N F7 00*5 FB E5*sector_size F7
-; Validated by FloppyDevice::formatTrack on the emulator.
+; FM/MFM sync, index/address marks, CRC tokens and inter-field gaps.
+; Match the physical MB8877A stream, not just the emulator parser.
 build_format_track:
         call    choose_track_buffer
         mov     Word Ptr track_length,FMT_TRACK2D
@@ -713,65 +718,114 @@ bft_geometry_done:
         pop     es
         mov     di,Word Ptr track_ptr
         mov     cx,Word Ptr track_length
-        shr     cx,1
-        mov     ax,04e4eh
         cld
-        rep     stosw
+        mov al,4eh
+        cmp Byte Ptr fmt_n,0
+        jne bft_fill_new
+        mov al,0ffh
+bft_fill_new:
+        rep stosb
+        mov di,Word Ptr track_ptr
+        cmp Byte Ptr fmt_n,0
+        je bft_fm_index_new
+        mov cx,80
+        mov al,4eh
+        rep stosb
+        mov cx,12
+        xor ax,ax
+        rep stosb
+        mov cx,3
+        mov al,0f6h
+        rep stosb
+        mov al,0fch
+        stosb
+        mov cx,32
+        mov al,4eh
+        jmp short bft_index_gap_new
+bft_fm_index_new:
+        xor ax,ax
+        stosb
+        mov cx,40
+        mov al,0ffh
+        rep stosb
+        mov cx,6
+        xor ax,ax
+        rep stosb
+        mov al,0fch
+        stosb
+        mov cx,12
+        mov al,0ffh
+bft_index_gap_new:
+        rep stosb
+        mov bl,1
+bft_sector_new:
+        call format_sync
+        mov al,0feh
+        stosb
+        mov al,Byte Ptr io_cyl
+        stosb
+        mov al,Byte Ptr io_head
+        stosb
+        mov al,bl
+        stosb
+        mov al,Byte Ptr fmt_n
+        stosb
+        mov al,0f7h
+        stosb
+        call format_gap
+        call format_sync
+        mov al,0fbh
+        stosb
+        mov cx,Word Ptr fmt_secbytes
+        mov al,FMT_FILL
+        rep stosb
+        mov al,0f7h
+        stosb
+        call format_gap
+        inc bl
+        cmp bl,Byte Ptr sectors_per_side
+        jbe bft_sector_new
+        pop ax
+        pop bx
+        pop cx
+        pop di
+        pop es
+        ret
 
-        mov     di,Word Ptr track_ptr
-        mov     bl,1
-bft_sector_loop:
-        ; 5 ID sync zeros
-        mov     cx,5
-        xor     ax,ax
-        rep     stosb
-        mov     al,0feh
-        stosb
-        mov     al,Byte Ptr io_cyl
-        stosb
-        mov     al,Byte Ptr io_head
-        stosb
-        mov     al,bl
-        stosb
-        mov     al,Byte Ptr fmt_n
-        stosb
-        mov     al,0f7h
-        stosb
-        ; 5 data sync zeros and 256/128 data bytes
-        mov     cx,5
-        xor     ax,ax
-        rep     stosb
-        mov     al,0fbh
-        stosb
-        mov     cx,Word Ptr fmt_secbytes
-        mov     al,FMT_FILL
-        rep     stosb
-        mov     al,0f7h
-        stosb
-        inc     bl
-        mov     al,Byte Ptr sectors_per_side
-        cmp     bl,al
-        jbe     bft_sector_loop
-
-        pop     ax
-        pop     bx
-        pop     cx
-        pop     di
-        pop     es
-        clc
+format_sync:
+        xor ax,ax
+        mov cx,6
+        cmp Byte Ptr fmt_n,0
+        je sync_emit
+        mov cx,12
+        rep stosb
+        mov cx,3
+        mov al,0f5h
+sync_emit:
+        rep stosb
+        ret
+format_gap:
+        mov cx,10
+        mov al,0ffh
+        cmp Byte Ptr fmt_n,0
+        je gap_emit
+        mov cx,22
+        mov al,4eh
+gap_emit:
+        rep stosb
         ret
 
 format_transfer:
-        ; Use the same FDC and DMA ports as ordinary sector transfers,
-        ; but WRITE TRACK always transfers memory to controller.
-        mov     ax,Word Ptr track_ptr
-        mov     Word Ptr dma_ptr,ax
-        mov     ax,Word Ptr track_length
-        mov     Word Ptr dma_length,ax
-        mov     Byte Ptr dma_command,0f0h
-        mov     Byte Ptr dma_write,1
-        call    physical_dma_transfer
-        ret
+            ; Use the same FDC and DMA ports as ordinary sector transfers,
+            ; but WRITE TRACK always transfers memory to controller.
+            mov     ax,Word Ptr track_ptr
+            mov     Word Ptr dma_ptr,ax
+            mov     ax,Word Ptr track_length
+            mov     Word Ptr dma_length,ax
+            mov     Byte Ptr dma_command,0f0h
+            mov     Byte Ptr dma_write,1
+            call    physical_dma_transfer
+            ret
 
 ; Write the appropriate 512-byte first stage and 62 resident sectors.
 install_system:
@@ -949,7 +1003,8 @@ rr_fail:
 ; FDCs use their real hardware I/O ports.
 ;
 ; io_write = 0 read, 1 write; io_size = 128 or 256
-; Result CF clear only on FDC status 0 AND terminal count.
+; Result CF clear only when the command's status mask is clear
+; and DMA reached terminal count (or the WRITE TRACK residual).
 disk_transfer:
         mov     Word Ptr dma_ptr,offset sectorbuf
         mov     ax,Word Ptr io_size
@@ -980,6 +1035,8 @@ physical_dma_transfer:
         mov     bx,ax
         add     bx,Word Ptr dma_length
         jnc     fdf_dma_page_ok
+        or      bx,bx           ; ending exactly at the page end is valid
+        jz      fdf_dma_page_ok
         jmp     dt_bad
 fdf_dma_page_ok:
         cmp     dx,15
@@ -1065,6 +1122,13 @@ FDF_SKIP_062:
         mov     dl,034h
 dt_side:
         mov     al,Byte Ptr io_head
+        cmp     dl,034h
+        jne     dt_side_ready
+        or      al,Byte Ptr io_cyl
+        jz      dt_side_ready
+        mov     al,Byte Ptr io_head
+        or      al,040h
+dt_side_ready:
         out     dx,al
         mov     dx,01ah
         mov     al,Byte Ptr io_channel
@@ -1078,52 +1142,74 @@ FDF_SKIP_063:
         mov     dl,030h
 dt_command:
         mov     al,Byte Ptr dma_command
-dt_start:
         out     dx,al
+        mov     di,dx
+        mov     cx,16
+dt_delay:
+        loop    dt_delay
+        ; Status masks match CBIOS: READ excludes the record-type
+        ; and deleted-data-mark bits that WRITE reports as errors.
+        mov     ah,0e4h         ; WRITE TRACK
+        cmp     Byte Ptr dma_command,0f0h
+        je      dt_mask_ready
+        mov     ah,09ch         ; READ
+        test    Byte Ptr dma_command,020h
+        jz      dt_mask_ready
+        mov     ah,0fch         ; WRITE
+dt_mask_ready:
         mov     bp,8
 dt_poll_again:
         mov     cx,0ffffh
 dt_poll:
         in      al,dx
-        test    al,010h
-        jz     FDF_SKIP_065
+        test    al,ah
+        jz      dt_poll_busy
         jmp     dt_fail
-FDF_SKIP_065:
+dt_poll_busy:
         test    al,003h
-        jnz     FDF_SKIP_066
-        jmp     dt_check
-FDF_SKIP_066:
+        jz      dt_check
         loop    dt_poll
         dec     bp
         jnz     dt_poll_again
-        mov     al,0d0h
-        out     dx,al
         jmp     dt_fail
 dt_check:
-        or      al,al
-        jz     FDF_SKIP_067
-        jmp     dt_fail
-FDF_SKIP_067:
+        call    dt_mask_dma
         mov     dx,018h
         in      al,dx
-        cmp     Byte Ptr io_channel,0
-        jne     FDF_SKIP_068
-        jmp     dt_tc0
-FDF_SKIP_068:
-        test    al,2
-        jnz     FDF_SKIP_069
-        jmp     dt_fail
-FDF_SKIP_069:
-        jmp     dt_ok
-dt_tc0:
+        mov     cl,Byte Ptr io_channel
+        shr     al,cl
         test    al,1
-        jnz     FDF_SKIP_070
-        jmp     dt_fail
-FDF_SKIP_070:
+        jnz     dt_ok
+        cmp     Byte Ptr dma_command,0f0h
+        jne     dt_fail
+        mov     bx,FMT_TRACK2D-(128+16*338-22)-1
+        mov     dx,011h
+        or      cl,cl
+        jz      dt_track_count
+        mov     dl,013h
+        mov     bx,FMT_TRACK2HD-(128+26*338-22)-1
+        mov     al,Byte Ptr io_cyl
+        or      al,Byte Ptr io_head
+        jnz     dt_track_count
+        mov     bx,FMT_TRACK2HD-4418-1
+dt_track_count:
+        xor     al,al
+        out     01ch,al
+        in      al,dx
+        mov     ah,al
+        in      al,dx
+        xchg    al,ah
+        cmp     ax,bx
+        ja      dt_fail
 dt_ok:
         clc
         jmp     dt_finish
 dt_fail:
+        call    dt_mask_dma
+        mov     dx,di
+        mov     al,0d0h
+        out     dx,al
+        in      al,dx
 dt_bad:
         mov     Byte Ptr positioned_drive,0ffh
         stc
@@ -1142,6 +1228,12 @@ dt_finish:
         pop     bx
         pop     ax
         ret
+dt_mask_dma:
+        mov     dx,01ah
+        mov     al,4
+        add     al,Byte Ptr io_channel
+        out     dx,al
+        ret
 
 ; ---- Floppy Type I positioning (DMA channel already masked) -------
 ; Keep only the last selected drive's physical cylinder. Switching
@@ -1149,15 +1241,28 @@ dt_finish:
 ; Clobbers AX/CX/DX only; SI/DI hold the prepared DMA address.
 floppy_position:
         mov     dx,0fd1dh
+        mov     al,Byte Ptr io_unit
         cmp     Byte Ptr io_channel,0
-        je      fp_select
+        jne     fp_standard
+        or      al,080h
+        jmp     fp_select
+fp_standard:
         mov     dl,035h
 fp_select:
-        mov     al,Byte Ptr io_unit
         out     dx,al
         sub     dx,5
         call    floppy_idle
+        jnc     fp_idle_ready
+        ; BUSY stuck from an earlier operation: FORCE INTERRUPT once,
+        ; forget the remembered position, and wait again. Mirrors the
+        ; CBIOS write-protect check recovery.
+        mov     al,0d0h
+        out     dx,al
+        in      al,dx
+        mov     Byte Ptr positioned_drive,0ffh
+        call    floppy_idle
         jc      fp_done
+fp_idle_ready:
         mov     al,Byte Ptr io_drive
         cmp     al,Byte Ptr positioned_drive
         je      fp_known
@@ -1190,11 +1295,53 @@ floppy_type1:
 fp_delay:
         loop    fp_delay
         call    floppy_idle
-        jc      fp_type1_done
+        jnc     fp_type1_status
+        ; Do not leave a stuck BUSY behind for CBIOS: FORCE INTERRUPT
+        ; and forget the position, but still report the failure.
+        mov     al,0d0h
+        out     dx,al
+        in      al,dx
+        mov     Byte Ptr positioned_drive,0ffh
+        stc
+        ret
+fp_type1_status:
         test    al,090h
         jz      fp_type1_done
         stc
 fp_type1_done:
+        ret
+
+; Reject a write-protected or not-ready target before the first
+; WRITE TRACK, with a specific message instead of a generic I/O
+; failure at an unrelated sector. io_drive/geometry already set;
+; positions to cylinder 0, which formatting needs first anyway.
+check_target_write:
+        mov     dx,01ah
+        mov     al,4
+        add     al,Byte Ptr io_channel
+        out     dx,al           ; mask this controller's DMA channel
+        mov     Byte Ptr io_cyl,0
+        mov     Byte Ptr io_head,0
+        mov     Byte Ptr io_sector,1
+        call    floppy_position
+        jc      ctw_bad
+        mov     dx,0fd18h
+        cmp     Byte Ptr io_channel,0
+        je      ctw_command
+        mov     dl,030h
+ctw_command:
+        mov     al,0d0h         ; FORCE INTERRUPT: Type I status
+        out     dx,al
+        mov     cx,16
+ctw_delay:
+        loop    ctw_delay
+        in      al,dx
+        test    al,0c0h         ; not-ready or write-protect
+        jnz     ctw_bad
+        clc
+        ret
+ctw_bad:
+        stc
         ret
 
 floppy_idle:
@@ -1219,11 +1366,16 @@ fp_idle_done:
 ; ----- Single physical FM-11 MDC hard disk --------------------------
 ; Controller FDC0..FDC2 and 8237 DMA channel 2, 256-byte records.
 ; No PC-98 SCSI ID or partition map. Do not touch a mounted OS disk.
-; A future CBIOS will use OFF=heads (one reserved cylinder) and
-; 16-KiB blocks (BSH=7) with 512 directory entries.
+; CBIOS I: uses OFF=heads (one reserved cylinder) and 16-KiB
+; blocks (BSH=7) with 512 directory entries.
 ;
 ; Sense types and exact geometry are from MdcHddDevice and FM11 RBF.
 hdd_sense:
+        mov     dx,01ah
+        mov     al,6
+        out     dx,al           ; DMA2 masked while sensing
+        call    hdd_ready
+        jc      hdd_sense_bad
         mov     dx,0fdc2h
         mov     al,020h
         out     dx,al
@@ -1293,6 +1445,8 @@ hdd_ty16:
         mov     Byte Ptr hdd_heads,11
 hdd_sense_mode:
         ; Use binary LBA mode, as the CP/M-86 HDD CBIOS does.
+        call    hdd_ready
+        jc      hdd_sense_bad
         mov     dx,0fdc0h
         mov     al,011h
         out     dx,al
@@ -1305,6 +1459,47 @@ hdd_sense_mode:
         ret
 hdd_sense_bad:
         stc
+        ret
+
+; Wait (bounded) until the MDC accepts a new command, draining any
+; stale result phase left behind by a timed-out command. Without
+; this, a late result could be read as the next command's result;
+; SENSE would then misread it as a model code. Same bound and
+; behavior as CBIOS hdd_ready. Preserve BX/CX/DX; CF=1 on timeout.
+hdd_ready:
+        push    bx
+        push    cx
+        push    dx
+        mov     bx,64
+hdd_ready_outer:
+        mov     cx,0ffffh
+hdd_ready_poll:
+        mov     dx,0fdc0h
+        in      al,dx
+        test    al,040h         ; stale result phase pending?
+        jnz     hdd_ready_drain
+        test    al,080h         ; command-ready?
+        jnz     hdd_ready_ok
+        loop    hdd_ready_poll
+        dec     bx
+        jnz     hdd_ready_outer
+        stc
+        jmp     hdd_ready_done
+hdd_ready_drain:
+        mov     dx,0fdc1h
+        push    cx
+        mov     cx,10
+hdd_ready_bytes:
+        in      al,dx
+        loop    hdd_ready_bytes
+        pop     cx
+        jmp     hdd_ready_poll
+hdd_ready_ok:
+        clc
+hdd_ready_done:
+        pop     dx
+        pop     cx
+        pop     bx
         ret
 
 ; Wait for ten-byte MDC response. Error is bit 7 of result byte 0.
@@ -1607,6 +1802,8 @@ hdd_addr_ok:
         cld
         rep     movsw
 hdd_setup_dma:
+        call    hdd_ready
+        jc      hdd_io_bad
         ; Channel 2: address 14h, count 15h, bank 22h.
         mov     dx,01ah
         mov     al,6
@@ -1812,6 +2009,7 @@ msg_cache_error db      'CBIOS cache write-back failed; FORMAT aborted.',0dh,0ah
 msg_format      db      'Physical WRITE TRACK formatting...',0dh,0ah,'$'
 msg_install     db      'Installing IPL and clean resident image...',0dh,0ah,'$'
 msg_io_error    db      'Disk I/O or format failed at C/H/S= $'
+msg_write_protected db  'Target disk is write protected or not ready; unchanged.',0dh,0ah,'$'
 msg_done_data   db      'Data disk physical format complete.',0dh,0ah,'$'
 msg_done_system db      'Bootable system disk physical format complete.',0dh,0ah,'$'
 msg_done_low    db      'Physical format complete (/L).',0dh,0ah,'$'

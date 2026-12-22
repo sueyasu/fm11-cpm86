@@ -12,7 +12,7 @@ source = Path("src/cbios.asm").read_text()
 init = source.split("\nINIT:\n", 1)[1].split("\nWBOOT:\n", 1)[0]
 assert "call init_mrt" in init
 assert "call cache_init" in init
-assert init.index("call init_mrt") < init.index("call cache_init")
+assert init.index("call init_mrt") < init.index("call init_disk_work") < init.index("call cache_init")
 cache = Path("src/cbios_track_cache.inc").read_text()
 assert "sub ax,0x0400" in cache and "add ax,0x0200" in cache
 assert init.index("call init_mrt") < init.index("jmp 0x0000")
@@ -61,7 +61,8 @@ for instruction in (
     else:
         assert instruction in source, f"missing RAM probe definition: {instruction}"
 assert "ram_probe_anchor:" not in source
-assert "dw 0x0800\nmrt_tpa_len:\n    dw 0x7800" in source
+assert "mrt_tpa_start:\n    dw 0x0800\nmrt_tpa_len:\n    dw 0x7800" in source
+assert "add ax,[mrt_tpa_start]" in cache
 
 ANCHOR_PHYS = 0x0500
 ROM_START = 0xFF000
@@ -128,11 +129,15 @@ for kib in range(128, 1025, 8):
         )
         # cache_init reduces the published MRT length by 0400h
         # paragraphs, then places two independent 8 KiB windows above it.
-        final_length = length - 0x0400
-        first_window = (start + final_length) * 16
+        workspace_paras = 0x0400 // 16
+        new_start = start + workspace_paras
+        final_length = length - workspace_paras - 0x0400
+        assert new_start == 0x0840
+        assert new_start * 16 == 0x08400
+        first_window = (new_start + final_length) * 16
         second_window = first_window + 8192
-        assert final_length // 64 == kib - 48 - (4 if kib == 1024 else 0)
-        assert final_length >= 0x1400  # 80 KiB TPA on 128 KiB FM-11
+        assert final_length // 64 == kib - 49 - (4 if kib == 1024 else 0)
+        assert final_length >= 0x13c0  # 79 KiB TPA on 128 KiB FM-11
         assert first_window == min(kib*1024, ROM_START) - 16384
         assert second_window + 8192 == min(kib*1024, ROM_START)
 
@@ -140,4 +145,5 @@ if len(sys.argv) > 1:
     data = Path(sys.argv[1]).read_bytes()
     assert len(data) == 0x1900, f"unexpected CBIOS size {len(data):#x}"
     assert bytes.fromhex("01 00 08 00 78") in data, "missing initial MRT entry"
-print("PASS: 113 RAM capacities, no probe corruption, 16 KiB cache reservation above MRT TPA")
+print("PASS: 113 RAM capacities, no probe corruption, 1 KiB disk workspace below and 16 KiB cache above MRT TPA")
+
