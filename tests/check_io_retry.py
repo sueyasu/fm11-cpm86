@@ -117,4 +117,13 @@ for file in sys.argv[1:]:
     assert len(data) == 0x1900
     assert data.count(table) == 1, (file, "missing assembled HDD model table")
     assert bytes.fromhex("b8 80 9c") in data and bytes.fromhex("b8 a0 fc") in data
+# LBA goes out big-endian from the contiguous lo/hi words; SI (the
+# DMA address) is preserved across the loop.
+assert "mov si,hdd_lba_hi+1" in mdc and "loop .lba_byte" in mdc
+assert mdc.index("push si") < mdc.index(".lba_byte:") < mdc.index("pop si")
+assert "hdd_lba_lo dw 0\nhdd_lba_hi dw 0" in hdd
+# The run bank-boundary calculation shares dma_linear; the sector
+# offset is scaled to bytes before the call.
+run = cache.split("cache_disk_run:", 1)[1].split("; Flush both windows", 1)[0]
+assert run.index("mov di,bx") < run.index("shl di,cl") < run.index("call dma_linear")
 print("PASS: shared 8237 DMA, bounded retries, FDC recovery and nine MDC geometries")

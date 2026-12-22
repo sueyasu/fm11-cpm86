@@ -113,5 +113,36 @@ assert "positioned_drive db     0ffh" in source
 assert "mov     al,00bh" in source
 assert "mov     al,01bh" in source
 assert "mov     Byte Ptr positioned_drive,0ffh" in source
+# Type II status masks match CBIOS: READ excludes record-type and
+# deleted-data-mark bits, WRITE includes WP/write-fault, and WRITE
+# TRACK keeps its own mask. Command bit 5 selects READ vs WRITE.
+transfer = source.split("physical_dma_transfer:", 1)[1].split("; ---- Floppy Type I", 1)[0]
+assert transfer.index("mov     ah,0e4h") < transfer.index("cmp     Byte Ptr dma_command,0f0h")
+assert transfer.index("mov     ah,09ch") < transfer.index("test    Byte Ptr dma_command,020h") < transfer.index("mov     ah,0fch")
+# A transfer ending exactly at a 64 KiB page end is valid DMA.
+assert "or      bx,bx" in transfer and "jz      fdf_dma_page_ok" in transfer
+# MDC commands start only from command-ready state; a stale result
+# phase is drained, never read as SENSE model data (as in CBIOS).
+ready = source.split("hdd_ready:", 1)[1].split("hdd_result_wait:", 1)[0]
+assert "mov     bx,64" in ready and "mov     cx,0ffffh" in ready
+assert ready.index("test    al,040h") < ready.index("test    al,080h")
+assert "mov     cx,10" in ready
+assert source.count("call    hdd_ready") == 3
+sense = source.split("hdd_sense:", 1)[1].split("hdd_ready:", 1)[0]
+assert sense.index("call    hdd_ready") < sense.index("mov     al,014h")
+assert sense.index("call    hdd_ready", sense.index("mov     al,014h")) < sense.index("mov     al,011h")
+sector_io = source.split("hdd_sector_io:", 1)[1].split("bios_cache_reset:", 1)[0]
+assert sector_io.index("call    hdd_ready") < sector_io.index("mov     al,023h")
+# A BUSY-stuck FDC gets one FORCE INTERRUPT recovery in positioning,
+# and Type I timeouts do not leave BUSY behind for CBIOS.
+position = source.split("floppy_position:", 1)[1].split("check_target_write:", 1)[0]
+assert position.count("mov     al,0d0h") == 2
+assert "mov     Byte Ptr positioned_drive,0ffh" in position
+# Write-protect/not-ready is rejected before the first WRITE TRACK,
+# and format failures report sector 1 rather than a stale value.
+assert source.index("call    check_target_write") < source.index("call    initialize_media")
+assert "msg_write_protected" in source and "test    al,0c0h" in source
+init_media = source.split("initialize_media:", 1)[1].split("choose_track_buffer:", 1)[0]
+assert "mov     Byte Ptr io_sector,1" in init_media
 assert source.rstrip("\r\n\x1a").endswith("end")
 print("PASS: FORMAT A:..I:/HDD, nine MDC geometries, DMA2, directory and ASM86 source checks")

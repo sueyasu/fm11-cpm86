@@ -1,7 +1,8 @@
 ; FM-11 CP/M-86 v1.1 experimental CBIOS.
 ; Resident core ABI and vector layout originate from sueyasu/pc98_cpm86.
 ; A:..D: 2D, E:..H: 2HD, I: whole MDC HDD, 128-byte records.
-; IPL/cold-boot and file-level CP/M-86 compatibility are not yet verified.
+; IPL/cold-boot and file-level operation are verified in the
+; fm11-emulator; real hardware verification is still pending.
 cpu 8086
 bits 16
 %ifndef CBIOS_EMBEDDED
@@ -307,17 +308,14 @@ LISTST:
     ret
 
 serial_putc:
-    push ax
     push dx
+    push ax
     mov dx,SER_STATUS
 .wait:
     in al,dx
     test al,SER_TX_READY
     jz .wait
-    pop dx
     pop ax
-    ; DX is still needed for data-port OUT: preserve it until return.
-    push dx
     mov dx,SER_DATA
     out dx,al
     pop dx
@@ -1221,6 +1219,9 @@ alv6 equ alv5+31
 alv7 equ alv6+31
 alv8 equ alv7+31
 disk_work_end equ alv8+514     ; maximum ~4103 allocation blocks
+%if disk_work_end > DISK_WORK_BASE+DISK_WORK_SIZE
+%error "disk workspace (dirbuf/CSV/ALV) exceeds the 1 KiB reservation"
+%endif
 
 ; CP/M-86 Memory Region Table (GETSEGT). INIT detects RAM, then
 ; reserves disk workspace below and both cache windows above the TPA.

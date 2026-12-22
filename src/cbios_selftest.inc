@@ -162,7 +162,7 @@ selftest_entry:
     cmp word [bx+1],ST_SEG
     ST_CHECK_EQ
     ; Report actual post-INIT MRT length in paragraphs for testing
-    ; different emulator RAM capacities (1800h..F700h).
+    ; different emulator RAM capacities (13C0h..F2C0h).
     mov si,st_mrt_length
     call serial_puts
     mov ax,[bx+3]

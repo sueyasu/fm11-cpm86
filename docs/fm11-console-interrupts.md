@@ -214,7 +214,9 @@ base 08h. The handler acknowledges SUB EVENT before specific EOI and
 queues up to 31 cooked bytes in BIOS_WORK+256. The first 256 bytes
 of BIOS_WORK are the shared disk DMA scratch buffer; 35 bytes hold
 FIFO/state and 221 bytes remain below the cold-start stack top.
-The resident binary, fixed API offsets and TPA start are unchanged. CONST does not consume a guest character;
+The resident binary and fixed API offsets were unchanged by OPT-4A
+(the TPA start later moved to 0840h when REF86-1 reserved the 1 KiB
+disk workspace below it). CONST does not consume a guest character;
 CRT CONIN waits using CLI, an empty recheck, STI/HLT, and restores FLAGS.
 UC1 still polls USART status; TTY/BAT retain the serial implementation.
 Notification is enabled at cold boot, including serial-default builds,

@@ -167,6 +167,7 @@ cache_ensure:
 ; Copy one physical sector between a cache window and the bounce buffer.
 ; SI=window, BX=physical sector; all caller registers preserved.
 ; Set the direction at entry and preserve it across offset calculation.
+; The returned CF is that direction flag (in=0, out=1), not a result.
 cache_copy_in:
     clc
     jmp short cache_copy_sector
@@ -304,7 +305,8 @@ cache_flush_window:
 
 ; SI=window, BX=first dirty sector. Return BP=run length, CF=result.
 ; Cache window is physically contiguous; restrict a run to a 64 KiB
-; DMA bank and a maximum of 16 records. No bounce copy for direct disk runs.
+; DMA bank and a maximum of 16 physical sectors. No bounce copy for
+; direct disk runs.
 cache_disk_run:
     push bx
     mov bp,1
@@ -339,13 +341,10 @@ cache_disk_run:
     mov ax,[cache_segments+di]
     push ax
     push bx
+    mov di,bx
     mov cl,8
-    shl bx,cl
-    mov di,ax
-    mov cl,4
     shl di,cl
-    add di,bx               ; physical low word
-    mov ax,di
+    call dma_linear         ; DX:AX = physical address (DX dead here)
     neg ax
     jz .bank_ok
     mov cl,8
@@ -478,6 +477,8 @@ sector_physical_io:
     pop ax
     ret
 
+; Translate cur_track/cur_sector to CHS: CH=cylinder, DH=head,
+; CL=physical sector. Clobbers BX/CX/DX.
 sector_floppy_chs:
     mov bx,[cur_track]
     mov dx,bx

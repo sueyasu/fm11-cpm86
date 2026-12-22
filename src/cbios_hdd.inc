@@ -248,16 +248,15 @@ hdd_transfer_buffer:
     xor al,al
     out dx,al               ; drive 0
     out dx,al               ; reserved
-    mov ax,[hdd_lba_hi]
-    mov al,ah
-    out dx,al               ; LBA bits 31..24
-    mov ax,[hdd_lba_hi]
-    out dx,al               ; LBA bits 23..16
-    mov ax,[hdd_lba_lo]
-    mov al,ah
-    out dx,al               ; LBA bits 15..8
-    mov ax,[hdd_lba_lo]
-    out dx,al               ; LBA bits 7..0
+    push si                 ; SI holds the DMA address
+    mov si,hdd_lba_hi+1     ; LBA bytes are contiguous, big-endian out
+    mov cx,4
+.lba_byte:
+    mov al,[si]
+    out dx,al               ; LBA bits 31..24 down to 7..0
+    dec si
+    loop .lba_byte
+    pop si
     mov al,[hdd_count+1]
     out dx,al               ; transfer length high byte
     xor al,al

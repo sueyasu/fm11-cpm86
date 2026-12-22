@@ -24,6 +24,24 @@ alv_sizes = [20] * 4 + [31] * 4 + [514]
 csv = [base + 128 + sum(csv_sizes[:i]) for i in range(8)] + [0]
 alv = [base + 128 + sum(csv_sizes) + sum(alv_sizes[:i]) for i in range(9)]
 assert alv[-1] + alv_sizes[-1] == base + 974 <= end
+# Assemble-time guard: growing CSV/ALV past the reservation must fail
+# the build instead of silently overlapping the TPA.
+assert "%if disk_work_end > DISK_WORK_BASE+DISK_WORK_SIZE" in bios_source
+assert "%error" in bios_source
+# CSV/ALV sizes follow the DPBs: CSV is CKS bytes, ALV covers DSM+1
+# allocation blocks. HDD has no CSV; its ALV fits the largest model.
+dpb = {}
+for name in ("dpb_2d", "dpb_2hd"):
+    block = bios_source.split(name + ":", 1)[1].split("\n\n", 1)[0]
+    words = [int(x) for x in re.findall(r"dw (\d+)", block)]
+    dpb[name] = {"dsm": words[1], "cks": words[3]}
+assert csv_sizes == [dpb["dpb_2d"]["cks"]] * 4 + [dpb["dpb_2hd"]["cks"]] * 4
+assert all(size >= (dpb["dpb_2d"]["dsm"] + 8) // 8 for size in alv_sizes[:4])
+assert all(size >= (dpb["dpb_2hd"]["dsm"] + 8) // 8 for size in alv_sizes[4:8])
+assert alv_sizes[8] >= max(((c - 1) * h // 2 + 7) // 8
+                           for h, c in ((4,157),(2,315),(6,157),(4,315),
+                                        (6,315),(8,315),(4,747),(7,747),
+                                        (11,747)))
 
 for filename in sys.argv[1:]:
     image = Path(filename).read_bytes()
