@@ -393,12 +393,10 @@ cache_disk_run:
 .direct:
     push bx
     push si
-    mov cx,16
-    mul cx
     mov cl,8
     shl bx,cl
-    add ax,bx
-    adc dx,0
+    mov di,bx
+    call dma_linear
     cmp dx,15
     ja .bad_address
     mov [fdc_run_addr],ax

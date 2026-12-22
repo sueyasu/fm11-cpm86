@@ -192,10 +192,17 @@ CACHE_RESET before direct disk I/O. Media changes still require the
 operator to follow the procedure in the main README.
 
 Physical FDD READ/WRITE attempts are limited to three and MDC attempts
-to three, including the initial command. DMA is reprogrammed for each
-attempt. A controller that remains busy/not command-ready terminates
-the operation without another command. Failed FDD attempts mask DMA, issue FORCE INTERRUPT and forget the
-physical cylinder (RESTORE on the next attempt). No MDC reset is performed.
+to three, including the initial command. Both transports use the same
+retry counter and 8237 DMA helpers (physical address, register setup,
+mask/unmask, selected-channel terminal count). DMA is reprogrammed for each
+attempt. Floppy Type II READ/WRITE use separate error masks; WRITE-protect
+terminates the write retry loop immediately. FDC Type I positioning and
+MDC result/command-ready handling remain controller-specific. The nine
+supported MDC geometries are described by a model/head/cylinder table.
+A controller that remains busy/not command-ready terminates the operation
+without another command. Failed FDD attempts mask DMA, issue FORCE INTERRUPT
+and forget the physical cylinder (RESTORE on the next attempt). No MDC reset
+is performed.
 
 `make test` checks the source invariants and fixed CBIOS image layout;
 the optional CBIOS self-test additionally checks two-window retention,
@@ -248,4 +255,3 @@ caller DMA offset is checked for 128-byte wrapping.
 
 No PC-98 ROM BIOS, GVRAM caching, FDD geometry, or PC-98 keyboard/CRT code
 will be transplanted unchanged.
-

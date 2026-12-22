@@ -23,55 +23,18 @@ hdd_sense:
     jmp .bad
 .sense_ok:
     mov al,[hdd_result+4]     ; model type code
-    mov word [hdd_cylinders],315
-    mov byte [hdd_heads],4
-    cmp al,0x04
-    jne .t08
-    mov word [hdd_cylinders],157
-    jmp .geometry
-.t08:
-    cmp al,0x08
-    jne .t05
-    mov byte [hdd_heads],2
-    jmp .geometry
-.t05:
-    cmp al,0x05
-    jne .t09
-    mov word [hdd_cylinders],157
-    mov byte [hdd_heads],6
-    jmp .geometry
-.t09:
-    cmp al,0x09
-    je .geometry
-    cmp al,0x0a
-    jne .t0c
-    mov byte [hdd_heads],6
-    jmp .geometry
-.t0c:
-    cmp al,0x0c
-    jne .t14
-    mov byte [hdd_heads],8
-    jmp .geometry
-.t14:
-    cmp al,0x14
-    jne .t15
-    mov word [hdd_cylinders],747
-    jmp .geometry
-.t15:
-    cmp al,0x15
-    jne .t16
-    mov word [hdd_cylinders],747
-    mov byte [hdd_heads],7
-    jmp .geometry
-.t16:
-    cmp al,0x16
-    jne .bad
-    mov word [hdd_cylinders],747
-    mov byte [hdd_heads],11
-.geometry:
-    mov ax,[hdd_cylinders]
-    xor bx,bx
-    mov bl,[hdd_heads]
+    mov bx,hdd_models
+.find:
+    cmp byte [bx],0
+    je .bad
+    cmp al,[bx]
+    je .found
+    add bx,4
+    jmp short .find
+.found:
+    mov ax,[bx+2]            ; cylinders
+    mov bl,[bx+1]            ; heads
+    xor bh,bh
     mul bx
     mov [hdd_total_tracks],ax
     sub ax,bx                 ; remove reserved cylinder
@@ -176,24 +139,9 @@ hdd_transfer_buffer:
     jmp .bad
 .count_ok:
     mov byte [hdd_count+1],cl
-    mov [hdd_dma_seg],ax
-    mov [hdd_dma_off],bx
-    ; DWORD LBA = track * 32 + (record >> 1)
-    mov ax,[cur_track]
-    mov bx,32
-    mul bx                  ; DX:AX = track * 32
-    mov si,[cur_sector]
-    shr si,1
-    add ax,si
-    adc dx,0
-    mov [hdd_lba_lo],ax
-    mov [hdd_lba_hi],dx
-
-    mov ax,[hdd_dma_seg]
-    mov bx,16
-    mul bx
-    add ax,[hdd_dma_off]
-    adc dx,0
+    ; Compute physical DMA address before LBA; no saved seg/off needed.
+    mov di,bx
+    call dma_linear
     mov bx,[hdd_count]
     dec bx
     add bx,ax
@@ -206,60 +154,34 @@ hdd_transfer_buffer:
 .dma_bank_ok:
     mov si,ax
     mov di,dx
-    mov byte [hdd_attempts],3
-.retry:
-    call .attempt
-    jc .retry_failed
+    ; DWORD LBA = track * 32 + (record >> 1)
+    mov ax,[cur_track]
+    mov bx,32
+    mul bx
+    mov cx,[cur_sector]
+    shr cx,1
+    add ax,cx
+    adc dx,0
+    mov [hdd_lba_lo],ax
+    mov [hdd_lba_hi],dx
+    mov bh,0x46
+    cmp byte [hdd_rw],0
+    je .mode_ready
+    mov bh,0x4a
+.mode_ready:
+    call disk_retry
     jmp .return
-.retry_failed:
-    dec byte [hdd_attempts]
-    jz .give_up
-    ; A completed result is drained by hdd_wait. Never start a new
-    ; command if the MDC has not returned to command-ready state.
-    mov dx,0xfdc0
-    in al,dx
-    test al,0x80
-    jnz .retry
-.give_up:
-    jmp .bad
 
 .attempt:
-    mov dx,0x1a
-    mov al,6                ; mask DMA2
-    out dx,al
-    mov dx,0x1c
-    xor al,al
-    out dx,al
-    mov dx,0x14             ; DMA2 address
-    mov ax,si
-    out dx,al
-    mov al,ah
-    out dx,al
-    mov dx,0x15             ; DMA2 count
+    call dma_mask
     mov ax,[hdd_count]
     dec ax
-    out dx,al
-    mov al,ah
-    out dx,al
-    mov dx,0x22             ; DMA2 bank
-    mov ax,di
-    out dx,al
-    mov dx,0x1b
-    mov al,0x46             ; I/O -> memory, CH2
-    cmp byte [hdd_rw],0
-    je .dma_mode
-    mov al,0x4a             ; memory -> I/O, CH2
-.dma_mode:
-    out dx,al
-    mov dx,0x18
-    in al,dx                ; clear TC latch
+    call dma_program
 
     mov dx,0xfdc2
     mov al,0x20             ; one physical drive, DMA2
     out dx,al
-    mov dx,0x1a
-    mov al,2
-    out dx,al               ; unmask DMA2
+    call dma_unmask
 
     mov dx,0xfdc0
     mov al,0x22             ; READ
@@ -289,20 +211,14 @@ hdd_transfer_buffer:
 
     call hdd_wait
     jc .transfer_fail
-    mov dx,0x18
-    in al,dx
-    test al,4               ; DMA2 terminal count
-    jz .transfer_fail
+    call dma_terminal
+    jz .no_tc
     clc
-    jmp .finish
+    ret
 .transfer_fail:
+    call dma_mask
+.no_tc:
     stc
-.finish:
-    pushf
-    mov dx,0x1a
-    mov al,6
-    out dx,al               ; mask DMA2 again
-    popf
     ret
 .bad:
     stc
@@ -316,14 +232,31 @@ hdd_transfer_buffer:
     pop ax
     ret
 
-hdd_cylinders dw 0
+; MDC model, heads, cylinders. Same geometry as the 6809 implementation.
+hdd_models:
+    db 0x04,4
+    dw 157
+    db 0x08,2
+    dw 315
+    db 0x05,6
+    dw 157
+    db 0x09,4
+    dw 315
+    db 0x0a,6
+    dw 315
+    db 0x0c,8
+    dw 315
+    db 0x14,4
+    dw 747
+    db 0x15,7
+    dw 747
+    db 0x16,11
+    dw 747
+    db 0
+
 hdd_total_tracks dw 0
-hdd_heads db 0
 hdd_count dw 0
-hdd_dma_seg dw 0
-hdd_dma_off dw 0
 hdd_rw db 0
-hdd_attempts db 0
 hdd_lba_lo dw 0
 hdd_lba_hi dw 0
 hdd_result: times 10 db 0

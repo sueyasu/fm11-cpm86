@@ -231,7 +231,7 @@ test: check diag cbios-diag $(BUILD)/ipl_2d.bin $(BUILD)/test_2hd.d88 $(BUILD)/t
 	$(PYTHON) tests/check_disk_workspace.py $(BUILD)/cbios.bin $(BUILD)/cbios_2hd.bin $(BUILD)/cbios_hdd.bin $(BUILD)/cbios_serial.bin
 	$(PYTHON) tests/check_cbios_segments.py
 	$(PYTHON) tests/check_sector_cache.py
-	$(PYTHON) tests/check_io_retry.py
+	$(PYTHON) tests/check_io_retry.py $(BUILD)/cbios.bin
 	$(PYTHON) tests/check_cache_api.py $(BUILD)/cbios.bin $(BUILD)/cbios_2hd.bin $(BUILD)/cbios_hdd.bin $(BUILD)/cbios_serial.bin
 	$(PYTHON) tests/check_diag.py $(BUILD)/fdc2d_diag.bin
 	$(PYTHON) tests/check_cbios_diag.py $(BUILD)/cbios_diag.bin $(BUILD)/cbios_diag_2d.img $(BUILD)/cbios.bin
