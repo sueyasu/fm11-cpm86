@@ -1066,7 +1066,8 @@ dma_terminal:
 ; Common retry counter. Both callbacks preserve BX/BP. The FDC may
 ; consume CX and rebuild SI/DI; HDD keeps its computed DMA address.
 ; FDC write protect ends the current retry loop. Never send FDC recovery
-; commands to the MDC.
+; commands to the MDC; instead wait for it to become command-ready,
+; draining a result phase that arrived after hdd_wait timed out.
 disk_retry:
     mov byte [disk_attempts],3
 .retry:
@@ -1092,10 +1093,8 @@ disk_retry:
     jnc .retry
     jmp short .bad
 .hdd_ready:
-    mov dx,0xfdc0
-    in al,dx
-    test al,0x80
-    jnz .retry
+    call hdd_ready
+    jnc .retry
 .bad:
     stc
 .done:

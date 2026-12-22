@@ -8,6 +8,8 @@ hdd_sense:
     push bx
     push cx
     push dx
+    call hdd_ready
+    jc .bad
     mov dx,0xfdc2
     mov al,0x20               ; physical drive 0, DMA channel 2
     out dx,al
@@ -43,6 +45,8 @@ hdd_sense:
     mov [dpb_hdd+5],ax       ; DSM
     mov [dpb_hdd+13],bx      ; OFF = first cylinder in head-tracks
     ; Enter binary LBA mode, avoiding CHS arithmetic in I/O path.
+    call hdd_ready
+    jc .bad
     mov dx,0xfdc0
     mov al,0x11              ; SET CMASK
     out dx,al
@@ -90,6 +94,50 @@ hdd_wait:
     jmp .done
 .fail:
     stc
+.done:
+    pop dx
+    pop cx
+    pop bx
+    ret
+
+; Wait (bounded) until the MDC accepts a new command, draining any
+; stale result phase left behind by a timed-out command. Without
+; this, a late result could be read as the next command's result;
+; SENSE would then misread it as a model code. The bound matches
+; fdc_wait_idle so spin-up and internal retries can finish and be
+; drained instead of failing the operation. Preserve BX/CX/DX;
+; CF=1 if the controller never becomes command-ready.
+hdd_ready:
+    push bx
+    push cx
+    push dx
+    mov bx,64
+.outer:
+    mov dx,0xfdc0
+    mov cx,0xffff
+.poll:
+    in al,dx
+    test al,0x40            ; stale result phase pending?
+    jnz .drain
+    test al,0x80            ; command-ready?
+    jnz .ready
+    loop .poll
+    dec bx
+    jnz .outer
+    stc
+    jmp short .done
+.drain:
+    mov dx,0xfdc1
+    mov cx,10
+.drain_loop:
+    in al,dx
+    loop .drain_loop
+    dec bx                  ; a stuck result bit stays bounded
+    jnz .outer
+    stc
+    jmp short .done
+.ready:
+    clc
 .done:
     pop dx
     pop cx
@@ -174,6 +222,12 @@ hdd_transfer_buffer:
 
 .attempt:
     call dma_mask
+    call hdd_ready
+    jnc .command_ready
+    mov byte [disk_attempts],1 ; still busy: do not repeat the long wait
+    stc
+    ret
+.command_ready:
     mov ax,[hdd_count]
     dec ax
     call dma_program

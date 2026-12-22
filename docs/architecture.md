@@ -207,10 +207,13 @@ attempt. Floppy Type II READ/WRITE use separate error masks; WRITE-protect
 terminates the write retry loop immediately. FDC Type I positioning and
 MDC result/command-ready handling remain controller-specific. The nine
 supported MDC geometries are described by a model/head/cylinder table.
-A controller that remains busy/not command-ready terminates the operation
-without another command. Failed FDD attempts mask DMA, issue FORCE INTERRUPT
-and forget the physical cylinder (RESTORE on the next attempt). No MDC reset
-is performed.
+MDC commands (SENSE, SET CMASK and transfers) are issued only after a
+bounded command-ready wait that first drains any stale result phase left
+by a timed-out command, so a late result is never read as the next
+command's result; a controller that never becomes command-ready
+terminates the operation without another command. Failed FDD attempts
+mask DMA, issue FORCE INTERRUPT and forget the physical cylinder
+(RESTORE on the next attempt). No MDC reset is performed.
 
 `make test` checks the source invariants and fixed CBIOS image layout;
 the optional CBIOS self-test additionally checks two-window retention,

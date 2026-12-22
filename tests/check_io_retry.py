@@ -45,7 +45,26 @@ assert "pop cx\n    jnc .done" in retry
 assert "test bh,2\n    jnz .next\n    call fdc_recover" in retry
 assert "dec byte [disk_attempts]\n    jz .bad" in retry
 assert "call fdc_wait_idle\n    jnc .retry" in retry
-assert "test al,0x80\n    jnz .retry" in retry
+assert "call hdd_ready\n    jnc .retry" in retry
+
+# MDC commands start only from command-ready state. A result phase
+# left by a timed-out command is drained, never read as the next
+# command's result (SENSE would misread it as a model code). The
+# ready wait is bounded like the FDC idle wait, and a still-busy
+# controller ends the retry loop instead of repeating the long wait.
+ready = hdd.split("hdd_ready:", 1)[1].split("hdd_read:", 1)[0]
+assert "mov bx,64" in ready and "mov cx,0xffff" in ready
+assert "test al,0x40" in ready and "test al,0x80" in ready
+assert ready.index("test al,0x40") < ready.index("test al,0x80")
+assert "mov cx,10" in ready and "mov dx,0xfdc1" in ready
+assert "push bx" in ready and "pop bx" in ready
+sense = hdd.split("hdd_sense:", 1)[1].split("hdd_wait:", 1)[0]
+assert sense.count("call hdd_ready") == 2
+assert sense.index("call hdd_ready") < sense.index("mov al,0x14")
+assert sense.index("call hdd_ready", sense.index("mov al,0x14")) < sense.index("mov al,0x11")
+mdc_attempt = mdc.split(".attempt:", 1)[1]
+assert mdc_attempt.index("call dma_mask") < mdc_attempt.index("call hdd_ready") < mdc_attempt.index("call dma_program")
+assert "mov byte [disk_attempts],1" in mdc_attempt
 assert "mov al,0xd0" in recover and "in al,dx" in recover
 assert "call dma_mask" in recover
 assert "mov byte [fdc_cylinder+si],0xff" in recover
