@@ -49,6 +49,32 @@ assert "call sector_physical_write" in cache.split("cache_flush_window:",1)[1]
 assert "jc .fail" in cache.split("cache_flush_window:",1)[1]
 assert "and [cache_dirty+di],ax" in cache.split("cache_flush_window:",1)[1]
 
+# REF86-3: share copy and transfer direction handling, keep the
+# valid-bit update after the actual read and sector copy succeeded.
+ensure = cache.split("cache_ensure:", 1)[1].split("cache_copy_in:", 1)[0]
+assert ensure.count("call cache_bit") == 1
+assert ensure.index("call sector_physical_read") < ensure.index("jc .done", ensure.index("call sector_physical_read")) < ensure.index("call cache_copy_in") < ensure.index("or [cache_valid+di],ax")
+copy = cache.split("cache_copy_in:", 1)[1].split("cache_mark_dirty:", 1)[0]
+assert "clc\n    jmp short cache_copy_sector" in copy
+assert "cache_copy_out:\n    stc\ncache_copy_sector:" in copy
+assert copy.count("rep movsw") == 1
+assert "pushf" in copy and "popf" in copy and "xchg si,di" in copy
+assert "push ds" in copy and "push es" in copy and "pop es\n    pop ds" in copy
+physical = cache.split("sector_physical_read:", 1)[1].split("sector_floppy_chs:", 1)[0]
+assert "sector_physical_io:" in physical
+assert physical.count("call sector_floppy_chs") == 1
+assert "call sector_floppy_chs" in cache.split("cache_disk_run:",1)[1].split("cache_flush_all:",1)[0]
+
+# All paths (including failed/empty flushes) restore caller coordinates
+# without altering the carry returned by the write path.
+flush = cache.split("cache_flush_window:",1)[1].split("cache_disk_run:",1)[0]
+assert "push word [cur_track]\n    push word [cur_sector]" in flush
+assert "pop word [cur_sector]\n    pop word [cur_track]\n    pop ax\n    mov [cur_disk],al" in flush
+assert flush.index("call cache_disk_run") < flush.index("jc .fail") < flush.index("and [cache_dirty+di],ax")
+assert "cache_saved_drive" not in cache and "cache_saved_track" not in cache and "cache_saved_sector" not in cache
+assert "cache_valid dw 0,0,0,0\ncache_dirty dw 0,0,0,0" in cache
+assert "cache_used db 0\ncache_next db 0" in cache
+
 # Failures must not silently discard dirty windows.
 assert "call cache_flush_window" in cache.split("cache_select:",1)[1]
 assert "jc .failure" in cache.split("cache_select:",1)[1]

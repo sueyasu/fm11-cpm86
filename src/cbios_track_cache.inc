@@ -1,7 +1,8 @@
 ; FM-11 CP/M-86 track cache: two 8 KiB windows in reserved upper RAM.
 ; Each window stores one physical side/head-track (up to 32 x 256).
 ; Lazy sector fill; valid/dirty 32-bit masks per window; write-back.
-; DS=CS on entry; fdc2d_buffer remains the only hardware DMA buffer.
+; DS=CS on entry; fdc2d_buffer is the bounce buffer, and cache write-back
+; may use direct DMA when the physical run fits within a DMA bank.
 ;
 ; The two windows are removed from the TOP of the MRT TPA during INIT,
 ; leaving >=79 KiB TPA on a 128 KiB machine. Only the resident
@@ -14,19 +15,23 @@ cache_init:
     mov [cache_segments],ax
     add ax,0x0200               ; second 8 KiB window
     mov [cache_segments+2],ax
-    ; Both flags are adjacent bytes. Use AX for all eight bitmap
-    ; words instead of encoding an immediate zero for each store.
+    ; Clear cache_used/cache_next and both contiguous 32-bit bitmaps.
+    ; Preserve the registers returned by the original cold-init routine.
     push ax
-    mov ax,0                    ; retain the original FLAGS behavior
+    push cx
+    push di
+    push es
+    push ds
+    pop es
+    mov ax,0
     mov [cache_used],ax
-    mov [cache_valid],ax
-    mov [cache_valid+2],ax
-    mov [cache_valid+4],ax
-    mov [cache_valid+6],ax
-    mov [cache_dirty],ax
-    mov [cache_dirty+2],ax
-    mov [cache_dirty+4],ax
-    mov [cache_dirty+6],ax
+    mov di,cache_valid
+    mov cx,8
+    cld
+    rep stosw
+    pop es
+    pop di
+    pop cx
     pop ax
     jmp fdc_forget_all
 
@@ -100,13 +105,12 @@ cache_select:
     mov [cache_drive+si],al
     mov ax,[cur_track]
     mov [cache_track+bx],ax
-    mov bx,si
     shl bx,1
-    shl bx,1
-    mov word [cache_valid+bx],0
-    mov word [cache_valid+bx+2],0
-    mov word [cache_dirty+bx],0
-    mov word [cache_dirty+bx+2],0
+    xor ax,ax
+    mov [cache_valid+bx],ax
+    mov [cache_valid+bx+2],ax
+    mov [cache_dirty+bx],ax
+    mov [cache_dirty+bx+2],ax
     mov ax,1
     mov cx,si
     shl al,cl
@@ -147,11 +151,7 @@ cache_ensure:
     ; Hardware READ can fail; don't set valid bit on failure.
     call sector_physical_read
     jc .done
-    call cache_copy_in
-    mov bx,[cur_sector]
-    shr bx,1
-    mov si,[cache_slot]
-    call cache_bit
+    call cache_copy_in       ; preserves AX/DI (the existing bit and word)
     or [cache_valid+di],ax
 .hit:
     clc
@@ -164,41 +164,22 @@ cache_ensure:
     pop ax
     ret
 
-; Copy physical sector in fdc2d_buffer into active cache window.
+; Copy one physical sector between a cache window and the bounce buffer.
+; SI=window, BX=physical sector; all caller registers preserved.
+; Set the direction at entry and preserve it across offset calculation.
 cache_copy_in:
-    push ax
-    push cx
-    push si
-    push di
-    push es
-    mov si,[cache_slot]
-    shl si,1
-    mov ax,[cache_segments+si]
-    mov es,ax
-    mov di,[cur_sector]
-    and di,0xfffe
-    mov cl,7
-    shl di,cl                   ; physical sector * 256
-    mov si,fdc2d_buffer
-    mov cx,128
-    cld
-    rep movsw
-    pop es
-    pop di
-    pop si
-    pop cx
-    pop ax
-    ret
-
-; Copy one cached physical sector to DMA bounce buffer for write-back.
-; SI=window, BX=physical sector; preserves all caller registers.
+    clc
+    jmp short cache_copy_sector
 cache_copy_out:
+    stc
+cache_copy_sector:
     push ax
     push cx
     push si
     push di
     push ds
     push es
+    pushf
     mov di,si
     shl di,1
     mov ax,[cache_segments+di]
@@ -209,6 +190,15 @@ cache_copy_out:
     mov di,fdc2d_buffer
     push cs
     pop es
+    popf
+    jc .copy                 ; cache -> bounce
+    ; Bounce -> cache: exchange both ends of the transfer.
+    push ds
+    push es
+    pop ds
+    pop es
+    xchg si,di
+.copy:
     mov cx,128
     cld
     rep movsw
@@ -254,39 +244,27 @@ cache_flush_window:
     push bp
     push ds
     push es
-    mov bx,0
-.loop:
-    call cache_bit
-    test [cache_dirty+di],ax
-    jnz .dirty
-    jmp .next
-.dirty:
-    ; Save the BDOS-selected disk position; physical transport uses it.
+    ; A window has one drive/track. Save the caller's coordinates on
+    ; the stack once, not in three global variables for every run.
     mov al,[cur_disk]
-    mov [cache_saved_drive],al
-    mov ax,[cur_track]
-    mov [cache_saved_track],ax
-    mov ax,[cur_sector]
-    mov [cache_saved_sector],ax
+    push ax
+    push word [cur_track]
+    push word [cur_sector]
     mov al,[cache_drive+si]
     mov [cur_disk],al
     mov di,si
     shl di,1
     mov ax,[cache_track+di]
     mov [cur_track],ax
+    xor bx,bx
+.loop:
+    call cache_bit
+    test [cache_dirty+di],ax
+    jz .next
     mov ax,bx
     shl ax,1
     mov [cur_sector],ax
     call cache_disk_run
-.restore:
-    pushf
-    mov al,[cache_saved_drive]
-    mov [cur_disk],al
-    mov ax,[cache_saved_track]
-    mov [cur_track],ax
-    mov ax,[cache_saved_sector]
-    mov [cur_sector],ax
-    popf
     jc .fail
     ; Clear only after the complete run succeeded.
 .clear_run:
@@ -308,6 +286,11 @@ cache_flush_window:
 .fail:
     stc
 .done:
+    ; POP/MOV do not alter the result in CF.
+    pop word [cur_sector]
+    pop word [cur_track]
+    pop ax
+    mov [cur_disk],al
     pop es
     pop ds
     pop bp
@@ -404,16 +387,7 @@ cache_disk_run:
     mov ax,bp
     mov [fdc_run],al
     ; cur_track is side-track, cur_sector is a 128-byte record.
-    mov ax,[cur_track]
-    mov dx,ax
-    and dx,1
-    mov dh,dl
-    shr ax,1
-    mov ch,al
-    mov ax,[cur_sector]
-    shr ax,1
-    mov cl,al
-    inc cl
+    call sector_floppy_chs
     mov al,[cur_disk]
     call fdc_write_run
     mov byte [fdc_run],0
@@ -453,41 +427,29 @@ cache_next db 0
 cache_slot dw 0
 cache_valid dw 0,0,0,0
 cache_dirty dw 0,0,0,0
-cache_saved_drive db 0
-cache_saved_track dw 0
-cache_saved_sector dw 0
 cache_write_type db 0
 %ifdef CBIOS_SELFTEST
 cache_phys_reads dw 0
 cache_phys_writes dw 0
 %endif
 
-; Common 256-byte physical transport from the earlier implementation.
+; Common 256-byte physical transport. Preserve all caller registers;
+; return CF from the actual hardware call. AH selects the read/write direction.
 sector_physical_read:
     push ax
-    push bx
-    push cx
-    push dx
-    mov al,[cur_disk]
-    cmp al,8
-    je .hdd
-    call sector_floppy_chs
-    call fdc2d_read
-    jmp .done
-.hdd:
-    call hdd_read
-.done:
+    xor ah,ah
 %ifdef CBIOS_SELFTEST
     inc word [cache_phys_reads]
 %endif
-    pop dx
-    pop cx
-    pop bx
-    pop ax
-    ret
+    jmp short sector_physical_io
 
 sector_physical_write:
     push ax
+    mov ah,1
+%ifdef CBIOS_SELFTEST
+    inc word [cache_phys_writes]
+%endif
+sector_physical_io:
     push bx
     push cx
     push dx
@@ -495,14 +457,21 @@ sector_physical_write:
     cmp al,8
     je .hdd
     call sector_floppy_chs
+    test ah,ah
+    jnz .fdc_write
+    call fdc2d_read
+    jmp short .done
+.fdc_write:
     call fdc2d_write
-    jmp .done
+    jmp short .done
 .hdd:
+    test ah,ah
+    jnz .hdd_write
+    call hdd_read
+    jmp short .done
+.hdd_write:
     call hdd_write
 .done:
-%ifdef CBIOS_SELFTEST
-    inc word [cache_phys_writes]
-%endif
     pop dx
     pop cx
     pop bx

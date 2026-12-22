@@ -185,6 +185,14 @@ WRITE type `CL=2` (first record of unallocated block) still reads the
 256-byte physical sector before modifying it, so its other half
 remains intact.
 
+Both cache directions share a 256-byte sector-copy routine and the
+physical READ/WRITE wrapper shares CHS conversion and register preservation.
+A cache miss reuses its bitmap index and marks a sector valid only after
+successful hardware READ and copy. During a window flush the caller's
+drive, track and record are saved once on the stack and restored on
+both success and failure. Only successfully written runs clear dirty
+bits; the cache allocation and directory-commit policies are unchanged.
+
 **Private cache API:** Fixed FAR entries at 0400:3DD8 (CACHE_SYNC)
 and 0400:3DDC (CACHE_RESET) return CF=1 on failure. CACHE_RESET
 invalidates windows only after successful synchronization. FORMAT calls
