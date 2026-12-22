@@ -2,7 +2,7 @@
 ; Runs after INIT, instead of entering the unmodified CCP/BDOS core.
 ; Uses real CBIOS entry functions and a *disposable* disk image.
 ; CBIOS state resides in CS=DS=SS=0400h. The data buffers are in
-; segment 0800h (TPA), which the test owns because CCP never runs.
+; the post-reservation TPA segment, which the test owns because CCP never runs.
 ;
 ; The WRITE test targets side-track 79, record 31. It reads and saves
 ; its original 128 bytes, writes a pattern, reads back and restores.
@@ -44,7 +44,7 @@
 %%good:
 %endmacro
 
-ST_SEG    equ 0x0800
+ST_SEG    equ 0x0840         ; expected post-reservation TPA
 ST_READ   equ 0x0100
 ST_SAVE   equ 0x0200
 ST_WRITE  equ 0x0300
@@ -61,6 +61,18 @@ serial_puts:
     ret
 
 selftest_entry:
+    ; Cold INIT must clear the entire RAM-only workspace, including
+    ; padding, without publishing it as TPA.
+    push es
+    push cs
+    pop es
+    xor ax,ax
+    mov di,DISK_WORK_BASE
+    mov cx,DISK_WORK_SIZE/2
+    cld
+    repe scasw
+    pop es
+    ST_CHECK_Z
     mov si,st_title
     call serial_puts
 

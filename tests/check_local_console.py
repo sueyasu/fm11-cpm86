@@ -18,7 +18,7 @@ makefile = Path("Makefile").read_text()
 assert "%define CONSOLE_LOCAL 1" in cbios
 assert "%define CONSOLE_LOCAL 0" in cbios
 assert "%include \"src/cbios_local_console.inc\"" in cbios
-assert "times 6 nop" in cbios, "cold-start boot-drive patch offset must not move"
+assert "times 3 nop" in cbios, "cold-start boot-drive patch offset must not move"
 
 init = cbios.split("\nINIT:\n", 1)[1].split("\nWBOOT:\n", 1)[0]
 assert init.index("mov cx,BOOT_DRIVE") < init.index("call local_putc")

@@ -6,7 +6,7 @@ import re
 source = Path("command/FORMAT.A86").read_text(encoding="ascii")
 instructions = "\n".join(line.split(";", 1)[0] for line in source.splitlines())
 symbols = set(re.findall(r"^([A-Za-z_][A-Za-z_0-9]*):", source, flags=re.M))
-refs = set(re.findall(r"^\s*(?:call|jmp|je|jne|jz|jnz|jc|jnc|ja|jae|jb|jbe|loop)\s+([a-z_][a-z_0-9]*)\b",instructions, flags=re.M|re.I))
+refs = set(re.findall(r"^\s*(?:call|jmp|je|jne|jz|jnz|jc|jnc|ja|jae|jb|jbe|loop)\s+(?:short\s+)?([a-z_][a-z_0-9]*)\b",instructions, flags=re.M|re.I))
 missing = sorted(x for x in refs if x.lower() not in {s.lower() for s in symbols})
 assert not missing, missing
 assert len(re.findall(r"^end[ \t]*$", source, re.M|re.I)) == 1

@@ -8,7 +8,7 @@ fdc = bios.split("fdc2d_transfer:", 1)[1].split('%include "src/cbios_hdd.inc"', 
 mdc = hdd.split("hdd_transfer:", 1)[1].split("hdd_cylinders dw", 1)[0]
 
 for code, counter, limit, busy_check in (
-    (fdc, "fdc_attempts", 10, "test al,0x03"),
+    (fdc, "fdc_attempts", 3, "call fdc_wait_idle"),
     (mdc, "hdd_attempts", 3, "test al,0x80"),
 ):
     assert f"mov byte [{counter}],{limit}" in code
@@ -21,11 +21,18 @@ for code, counter, limit, busy_check in (
     assert "jmp .bad" in retry
     assert "mov dx,0x1c" in attempt   # reprogram DMA on every attempt
     assert "mov dx,0x18" in attempt   # clear/check DMA terminal count
-    finish = attempt.split(".finish:", 1)[1].split(".bad:", 1)[0]
-    assert "pushf" in finish and "popf" in finish and "ret" in finish
+    if counter == "hdd_attempts":
+        finish = attempt.split(".finish:", 1)[1].split(".bad:", 1)[0]
+        assert "pushf" in finish and "popf" in finish and "ret" in finish
+    else:
+        assert "call .mask_dma" in retry and "call .mask_dma" in attempt
+        assert ".mask_dma:" in attempt and "out dx,al\n    clc\n    ret" in attempt
+        assert "mov al,0xd0" in retry and "in al,dx" in retry
+        assert "mov byte [fdc_attempts],1" in attempt
+        assert "test al,0x03" in attempt
     assert "stc" in attempt.split(".bad:", 1)[1]
 assert "push cx\n    call .attempt\n    pop cx" in fdc
-assert "jz .retry" in fdc
+assert "jnc .retry" in fdc
 assert "jnz .retry" in mdc
 # Type I positioning precedes every physical READ/WRITE attempt, with DMA
 # masked. The cached physical cylinder belongs to the drive, not controller.
@@ -36,7 +43,7 @@ assert "mov al,[fdc_cylinder+si]" in seek
 assert seek.index("mov al,0x0b") < seek.index("mov al,0x1b")
 assert "cmp al,ch" in seek and "mov [fdc_cylinder+si],ch" in seek
 assert "mov byte [fdc_cylinder+si],0xff" in fdc
-assert fdc.index("out dx,al\n    call fdc_seek") < fdc.index("mov dx,0x1c")
+assert fdc.index("call .mask_dma\n    call fdc_seek") < fdc.index("mov dx,0x1c")
 assert "test al,1" in bios.split("fdc_wait_idle:", 1)[1]
 # A single 0xFFFF poll loop is too short for full-stroke 2HD SEEK in
 # timed FDC mode (76 tracks x 30 ms). Bound retries with an outer loop.

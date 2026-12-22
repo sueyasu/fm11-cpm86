@@ -20,7 +20,7 @@ byte BIOS area. This project initially reserves the same offsets and
 retains the CBIOS 21-entry jump table, 
 The 2D and 2HD disk IPLs load this resident image at segment
 0400h and enters CBIOS INIT at 0400:2500. The initial BIOS stack tops
-out at 0400:4000 (physical 08000h), below the TPA base at segment 0800h. The CCP/BDOS boot has been verified in the emulator.
+out at 0400:4000 (physical 08000h), just below the disk workspace. The CCP/BDOS boot has been verified in the emulator.
 
 ## Cold-boot RAM detection and CP/M-86 Memory Region Table
 
@@ -34,7 +34,7 @@ that are multiples of 8 KiB (including 192 KiB).
 The probe uses a saved byte at physical `0000:0500` and a matching
 offset in each candidate 8 KiB window (first `1000:0500`, last
 `FE00:0500`). These addresses avoid both the resident CP/M system
-(physical 04000h-07FFFh) and the reset ROM (physical FF000h-FFFFFh).
+(physical 04000h-083FFh) and the reset ROM (physical FF000h-FFFFFh).
 Each candidate must read back **both 55h and AAh** without modifying
 the anchor (which is held at 5Ah). The first failed readback **or**
 the first mirror marks the end of usable contiguous RAM. Both the
@@ -48,24 +48,31 @@ configurations. Other electrical open-bus behaviors still require
 testing on real hardware.
 
 `GETSEGT` still returns a pointer in BX to the existing one-entry
-Memory Region Table (MRT).  `INIT` updates only its length; the region
-always begins at segment 0800h (physical 08000h).  The resident
-CCP/BDOS/CBIOS and stack are below this boundary.
+Memory Region Table (MRT). After RAM detection, `init_disk_work`
+reserves and clears 1 KiB at physical 08000h–083FFh (0400:4000–43FF).
+The shared directory buffer (128 bytes), eight CSVs (128 bytes total)
+and nine ALVs (718 bytes total) occupy 974 bytes of this RAM-only
+area. Their DPH pointers remain near offsets in the resident segment;
+the DPH/DPB layout, per-drive ownership and HDD capacity are unchanged.
+No workspace bytes are stored in the CBIOS image. INIT advances the MRT
+start to 0840h and subtracts the reservation from its length, then
+`cache_init` reserves the two existing 8 KiB windows at the top.
+Warm boot never clears or reallocates this workspace.
 
 | Installed RAM | TPA region segment | Length (paragraphs) | TPA size |
 | --- | --- | --- | --- |
-| 128 KiB | 0800h | 1400h | 80 KiB |
-| 256 KiB | 0800h | 3400h | 208 KiB |
-| 384 KiB | 0800h | 5400h | 336 KiB |
-| 512 KiB | 0800h | 7400h | 464 KiB |
-| 640 KiB | 0800h | 9400h | 592 KiB |
-| 768 KiB | 0800h | B400h | 720 KiB |
-| 896 KiB | 0800h | D400h | 848 KiB |
-| 1024 KiB | 0800h | F300h | 972 KiB |
+| 128 KiB | 0840h | 13C0h | 79 KiB |
+| 256 KiB | 0840h | 33C0h | 207 KiB |
+| 384 KiB | 0840h | 53C0h | 335 KiB |
+| 512 KiB | 0840h | 73C0h | 463 KiB |
+| 640 KiB | 0840h | 93C0h | 591 KiB |
+| 768 KiB | 0840h | B3C0h | 719 KiB |
+| 896 KiB | 0840h | D3C0h | 847 KiB |
+| 1024 KiB | 0840h | F2C0h | 971 KiB |
 
 At 1024 KiB, the upper physical FF000h-FFFFFh is overlaid by the
-8088 reset ROM.  Thus the MRT stops at segment FF00h instead of
-extending to the 1 MiB address-space boundary.  The 113-capacity test (mirrored, zero-filled and FFh open-bus models) is
+8088 reset ROM.  Thus the usable RAM (before cache reservation) stops at segment FF00h
+instead of extending to the 1 MiB address-space boundary.  The 113-capacity test (mirrored, zero-filled and FFh open-bus models) is
 `python3 tests/check_ram_mrt.py build/cbios.bin` (also run by
 `make test`).
 
@@ -158,8 +165,8 @@ and track. Per-window **32-bit valid and dirty bitmaps** track physical
 sectors individually; only accessed sectors are loaded, and only dirty
 sectors are written on flush. The windows are allocated at the top of
 the detected RAM and removed from the MRT TPA during `INIT`.
-Thus 128 KiB RAM has **80 KiB TPA** instead of 96 KiB, and 1 MiB
-(with the 4 KiB ROM overlay) has **972 KiB TPA** instead of 988 KiB.
+Including the 1 KiB low disk workspace, 128 KiB RAM has **79 KiB TPA**,
+and 1 MiB (with the 4 KiB ROM overlay) has **971 KiB TPA**.
 Two windows let PIP alternate between source and destination tracks
 without replacing either window.
 
@@ -184,11 +191,11 @@ invalidates windows only after successful synchronization. FORMAT calls
 CACHE_RESET before direct disk I/O. Media changes still require the
 operator to follow the procedure in the main README.
 
-Physical FDD READ/WRITE attempts are limited to ten and MDC attempts
+Physical FDD READ/WRITE attempts are limited to three and MDC attempts
 to three, including the initial command. DMA is reprogrammed for each
 attempt. A controller that remains busy/not command-ready terminates
-the operation without another command. No controller reset or FDD
-recalibration is performed.
+the operation without another command. Failed FDD attempts mask DMA, issue FORCE INTERRUPT and forget the
+physical cylinder (RESTORE on the next attempt). No MDC reset is performed.
 
 `make test` checks the source invariants and fixed CBIOS image layout;
 the optional CBIOS self-test additionally checks two-window retention,
@@ -241,3 +248,4 @@ caller DMA offset is checked for 128-byte wrapping.
 
 No PC-98 ROM BIOS, GVRAM caching, FDD geometry, or PC-98 keyboard/CRT code
 will be transplanted unchanged.
+

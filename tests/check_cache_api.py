@@ -27,9 +27,11 @@ failure = wboot.split(".sync_failed:", 1)[1]
 assert re.search(r"push cs\s+pop ds\s+cld", failure)
 assert "mov byte [ansi_state],0" in failure
 assert "mov si,wboot_sync_error_msg" in failure
-assert re.search(r"lodsb\s+test al,al\s+jz \.stop\s+mov cl,al\s+call CONOUT", failure)
-assert re.search(r"\.stop:\s+cli\s+\.halt:\s+hlt\s+jmp \.halt", failure)
-assert "wboot_sync_error_msg db 13,10,'WBOOT: disk cache write-back failed. System halted.',13,10,0" in bios_source
+assert re.search(r"call console_puts[^\n]*\n\s*cli", failure)
+puts = bios_source.split("console_puts:", 1)[1].split("console_put_u16_dec:", 1)[0]
+assert re.search(r"lodsb\s+test al,al\s+jz \.done\s+mov cl,al\s+call CONOUT", puts)
+assert re.search(r"cli\s+\.halt:\s+hlt\s+jmp \.halt", failure)
+assert "wboot_sync_error_msg db 13,10,'Cache flush error',13,10,0" in bios_source
 
 sync_body = bios_source.split("\nCACHE_SYNC:\n", 1)[1].split("\nCACHE_RESET:\n", 1)[0]
 reset_body = bios_source.split("\nCACHE_RESET:\n", 1)[1].split("\n; Keep the same", 1)[0]
@@ -81,3 +83,4 @@ for filename in sys.argv[1:]:
     assert data[tail+24:] == bytes(BIOS_SIZE - tail - 24), filename
 
 print("PASS: PC-98-compatible 0400:3DD8/3DDC FAR ABI, DS/CF discipline and FORMAT reset call")
+

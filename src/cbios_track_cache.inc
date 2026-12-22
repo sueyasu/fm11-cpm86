@@ -4,13 +4,13 @@
 ; DS=CS on entry; fdc2d_buffer remains the only hardware DMA buffer.
 ;
 ; The two windows are removed from the TOP of the MRT TPA during INIT,
-; leaving >=80 KiB TPA on a 128 KiB machine. Only the resident
+; leaving >=79 KiB TPA on a 128 KiB machine. Only the resident
 ; metadata is in the fixed 1900h BIOS image.
 cache_init:
     mov ax,[mrt_tpa_len]
     sub ax,0x0400               ; reserve 16 KiB = 0400h paragraphs
     mov [mrt_tpa_len],ax
-    add ax,0x0800               ; MRT start segment
+    add ax,[mrt_tpa_start]       ; account for low disk workspace
     mov [cache_segments],ax
     add ax,0x0200               ; second 8 KiB window
     mov [cache_segments+2],ax

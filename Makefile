@@ -228,6 +228,7 @@ test: check diag cbios-diag $(BUILD)/ipl_2d.bin $(BUILD)/test_2hd.d88 $(BUILD)/t
 	$(PYTHON) tests/check_ansitest_source.py
 	$(PYTHON) tests/check_iobyte.py
 	$(PYTHON) tests/check_ram_mrt.py $(BUILD)/cbios.bin
+	$(PYTHON) tests/check_disk_workspace.py $(BUILD)/cbios.bin $(BUILD)/cbios_2hd.bin $(BUILD)/cbios_hdd.bin $(BUILD)/cbios_serial.bin
 	$(PYTHON) tests/check_cbios_segments.py
 	$(PYTHON) tests/check_sector_cache.py
 	$(PYTHON) tests/check_io_retry.py

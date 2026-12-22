@@ -35,7 +35,11 @@ BIOS_SIZE    equ 0x1900
 %endif
 %endif
 BIOS_WORK    equ 0x3E00
-BIOS_STACK   equ BIOS_WORK+0x0200 ; 0400h:4000h ends below TPA 0800h
+BIOS_STACK   equ BIOS_WORK+0x0200 ; 0400h:4000h ends below disk workspace
+DISK_WORK_BASE equ BIOS_STACK    ; 0400h:4000h = physical 08000h
+DISK_WORK_SIZE equ 0x0400       ; 1 KiB, reserved during INIT
+DISK_WORK_PARAS equ DISK_WORK_SIZE/16
+TPA_START_SEG equ 0x0800+DISK_WORK_PARAS
 ; 3E00..3EFF DMA scratch; 3F00..3F22 IRQ FIFO/state;
 ; 3F23..3FFF available for the cold-start stack (221 bytes).
 BDOS_INT     equ 0x00E0
@@ -108,9 +112,10 @@ INIT:
     ; Before giving BDOS the memory region table, detect installed RAM.
     ; Keep 0400h:0000h-3FFFh resident and all probing side-effect-free.
     call init_mrt
+    call init_disk_work         ; reserve low workspace before publishing MRT
     call cache_init             ; reserve two 8 KiB windows above TPA
     ; Preserve the existing on-disk BOOT_DRIVE patch offset in both builds.
-    times 6 nop
+    times 3 nop
 
     ; Match the CP/M-86 v1.1 cold-start ABI from pc98_cpm86:
     ; BDOS CURDRV resides at offset 24B7h in the common system segment.
@@ -577,8 +582,8 @@ GETSEGT:
 ; Restore the byte at both addresses even if the probe aliases RAM,
 ; with DS/ES and all caller-visible registers preserved.
 ;
-; MRT entry is one region beginning at segment 0800h (physical 08000h).
-; It ends at installed RAM's boundary, or FF000h for a full 1 MiB.
+; Before reserving disk work and cache, the MRT length is measured
+; from segment 0800h to installed RAM's boundary (FF000h for 1 MiB).
 RAM_PROBE_OFF equ 0x0500
 init_mrt:
     push ax
@@ -622,7 +627,7 @@ init_mrt:
     mov word [cs:ram_kib],1024
     jmp short .done
 .found:
-    ; BX holds the boundary in paragraphs.  TPA starts at 0800h.
+    ; BX holds the boundary in paragraphs, before workspace reservation.
     sub bx,0x0800
     mov [cs:mrt_tpa_len],bx
     add bx,0x0800
@@ -1155,32 +1160,51 @@ dpb_hdd:
     dw 0                     ; no checksum vector on fixed disk
     dw 0                     ; OFF filled from heads
 
-dirbuf: times 128 db 0
-csv0: times 16 db 0
-csv1: times 16 db 0
-csv2: times 16 db 0
-csv3: times 16 db 0
-csv4: times 16 db 0
-csv5: times 16 db 0
-csv6: times 16 db 0
-csv7: times 16 db 0
-alv0: times 20 db 0
-alv1: times 20 db 0
-alv2: times 20 db 0
-alv3: times 20 db 0
-alv4: times 31 db 0
-alv5: times 31 db 0
-alv6: times 31 db 0
-alv7: times 31 db 0
-alv8: times 514 db 0        ; maximum ~4103 allocation blocks
+; Disk workspace addresses are near offsets in the resident segment.
+; The DPHs point to these RAM-only buffers, not to bytes in the image.
+; Keep each CSV/ALV private to its drive; HDD uses no CSV.
+dirbuf equ DISK_WORK_BASE
+csv0 equ dirbuf+128
+csv1 equ csv0+16
+csv2 equ csv1+16
+csv3 equ csv2+16
+csv4 equ csv3+16
+csv5 equ csv4+16
+csv6 equ csv5+16
+csv7 equ csv6+16
+alv0 equ csv7+16
+alv1 equ alv0+20
+alv2 equ alv1+20
+alv3 equ alv2+20
+alv4 equ alv3+20
+alv5 equ alv4+31
+alv6 equ alv5+31
+alv7 equ alv6+31
+alv8 equ alv7+31
+disk_work_end equ alv8+514     ; maximum ~4103 allocation blocks
 
-; CP/M-86 Memory Region Table (GETSEGT). INIT updates the length after
-; non-destructive physical RAM alias detection; 512 KiB is fallback.
+; CP/M-86 Memory Region Table (GETSEGT). INIT detects RAM, then
+; reserves disk workspace below and both cache windows above the TPA.
 mrt:
     db 1
+mrt_tpa_start:
     dw 0x0800
 mrt_tpa_len:
     dw 0x7800
+
+; Cold start only; DS=ES=CS, interrupts disabled. INIT has just
+; measured the available paragraphs from 0800h. Clear the entire
+; reservation (including padding), then remove it from the MRT.
+; Do not do this on WBOOT: BDOS owns the live CSV/ALV contents.
+init_disk_work:
+    cld
+    xor ax,ax
+    mov di,DISK_WORK_BASE
+    mov cx,DISK_WORK_SIZE/2
+    rep stosw
+    mov word [mrt_tpa_start],TPA_START_SEG
+    sub word [mrt_tpa_len],DISK_WORK_PARAS
+    ret
 
 ; Cold-start banner, using the selected console in both builds.
 print_startup:
@@ -1266,6 +1290,7 @@ CACHE_RESET:
 ; Keep the same 4-byte CALL near/RETF stubs as the PC-9801 BIOS.
 ; The fixed offsets are relative to the complete 0400:0000 resident,
 ; whose 0x2500-byte CCP/BDOS core precedes this 0x1900-byte CBIOS.
+bios_used_end:
 times (CACHE_SYNC_OFS - 0x2500) - ($ - bios_start) db 0
     call CACHE_SYNC
     retf
