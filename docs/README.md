@@ -10,3 +10,5 @@
 - [boot-hdd.md](boot-hdd.md) — HDD IPL、MDC、ディスクレイアウト
 - [cbios-selftest.md](cbios-selftest.md) — 内蔵診断と開発時の調査記録
 - [diagnostics.md](diagnostics.md) — ビルド検査と診断ROMの使い方
+- [ansi8086.md](ansi8086.md) — ローカルコンソールのANSI/VT100エスケープシーケンス処理
+- [fm11-console-interrupts.md](fm11-console-interrupts.md) — コンソール割り込みと互換サブシステムROMの調査記録
