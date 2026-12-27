@@ -1115,9 +1115,7 @@ dt_delay:
         jz      dt_mask_ready
         mov     ah,0fch         ; WRITE
 dt_mask_ready:
-        mov     bp,8
-dt_poll_again:
-        mov     cx,0ffffh
+        call    disk_timer_start
 dt_poll:
         in      al,dx
         test    al,ah
@@ -1126,9 +1124,8 @@ dt_poll:
 dt_poll_busy:
         test    al,003h
         jz      dt_check
-        loop    dt_poll
-        dec     bp
-        jnz     dt_poll_again
+        call    disk_timer_pending
+        jz      dt_poll
         jmp     dt_fail
 dt_check:
         call    dt_mask_dma
@@ -1303,23 +1300,46 @@ ctw_bad:
         ret
 
 floppy_idle:
-        ; Timed FDC: a full 2HD SEEK may take over two seconds.
-        ; Use a bounded outer timeout like the CBIOS disk path.
+        ; PTM-based full-stroke seek deadline.
         push    bx
-        mov     bx,64
-fp_idle_retry:
-        mov     cx,0ffffh
+        call    disk_timer_start
 fp_poll:
         in      al,dx
         test    al,1
         jz      fp_idle_done
-        loop    fp_poll
-        dec     bx
-        jnz     fp_idle_retry
+        call    disk_timer_pending
+        jz      fp_poll
         stc
 fp_idle_done:
         pop     bx
         ret
+
+; PTM timer 3: 19200 Hz / 8, 15 s, continuous, no IRQ.
+; Reload clears stale timeout. Preserve registers; pending returns ZF=1.
+disk_timer_start:
+    push ax
+    push dx
+    pushf
+    cli
+    mov dx,0fd3eh
+    mov ax,09f8ch
+    out dx,al
+    inc dx
+    mov al,ah
+    out dx,al
+    popf
+    pop dx
+    pop ax
+    ret
+disk_timer_pending:
+    push ax
+    push dx
+    mov dx,0fd39h
+    in al,dx
+    test al,4
+    pop dx
+    pop ax
+    ret
 
 ; ----- Single physical FM-11 MDC hard disk --------------------------
 ; Controller FDC0..FDC2 and 8237 DMA channel 2, 256-byte records.
@@ -1428,9 +1448,7 @@ hdd_ready:
         push    bx
         push    cx
         push    dx
-        mov     bx,64
-hdd_ready_outer:
-        mov     cx,0ffffh
+        call    disk_timer_start
 hdd_ready_poll:
         mov     dx,0fdc0h
         in      al,dx
@@ -1438,9 +1456,8 @@ hdd_ready_poll:
         jnz     hdd_ready_drain
         test    al,080h         ; command-ready?
         jnz     hdd_ready_ok
-        loop    hdd_ready_poll
-        dec     bx
-        jnz     hdd_ready_outer
+        call    disk_timer_pending
+        jz      hdd_ready_poll
         stc
         jmp     hdd_ready_done
 hdd_ready_drain:
@@ -1451,7 +1468,10 @@ hdd_ready_bytes:
         in      al,dx
         loop    hdd_ready_bytes
         pop     cx
-        jmp     hdd_ready_poll
+        call    disk_timer_pending
+        jz      hdd_ready_poll
+        stc
+        jmp     hdd_ready_done
 hdd_ready_ok:
         clc
 hdd_ready_done:
@@ -1466,12 +1486,13 @@ hdd_result_wait:
         push    cx
         push    dx
         mov     dx,0fdc0h
-        mov     cx,0ffffh
+        call    disk_timer_start
 hdd_rsp_poll:
         in      al,dx
         test    al,040h
         jnz     hdd_rsp_ready
-        loop    hdd_rsp_poll
+        call    disk_timer_pending
+        jz      hdd_rsp_poll
         jmp     hdd_rsp_error
 hdd_rsp_ready:
         mov     dx,0fdc1h

@@ -15,6 +15,19 @@ entry:
     mov ss,ax
     mov sp,0x7000
     mov es,ax
+    ; Release PTM reset, select CR3, external clock /8, no IRQ.
+    mov dx,0xfd39
+    mov al,1
+    out dx,al
+    dec dx
+    mov al,0x80
+    out dx,al
+    inc dx
+    xor al,al
+    out dx,al
+    dec dx
+    inc ax
+    out dx,al
     push cs
     pop ds
 
@@ -81,14 +94,15 @@ entry:
     mov dx,0xFD18
     mov al,0x80
     out dx,al               ; READ SECTOR
-    mov cx,0xFFFF
+    call disk_timer_start
 .poll:
     in al,dx
     test al,0x10
     jnz .failed
-    test al,0x02
+    test al,3
     jz .complete
-    loop .poll
+    call disk_timer_pending
+    jz .poll
     jmp .failed
 .complete:
     or al,al
@@ -181,6 +195,33 @@ msg_start db 'FM-11 2D DMA read C0/H0/S1',13,10,0
 msg_ok    db 'PASS: TC=1, data: ',0
 msg_error db 'FAIL: FDC status or DMA terminal count',13,10,0
 msg_crlf  db 13,10,0
+
+; PTM timer 3: 19200 Hz / 8, 15 s, continuous, no IRQ.
+; Reload clears stale timeout. Preserve registers; pending returns ZF=1.
+disk_timer_start:
+    push ax
+    push dx
+    pushf
+    cli
+    mov dx,0xfd3e
+    mov ax,0x9f8c
+    out dx,al
+    inc dx
+    mov al,ah
+    out dx,al
+    popf
+    pop dx
+    pop ax
+    ret
+disk_timer_pending:
+    push ax
+    push dx
+    mov dx,0xfd39
+    in al,dx
+    test al,4
+    pop dx
+    pop ax
+    ret
 
 times 0xFF0-($-$$) db 0
 reset_vector:

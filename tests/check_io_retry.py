@@ -53,7 +53,8 @@ assert "call hdd_ready\n    jnc .retry" in retry
 # ready wait is bounded like the FDC idle wait, and a still-busy
 # controller ends the retry loop instead of repeating the long wait.
 ready = hdd.split("hdd_ready:", 1)[1].split("hdd_read:", 1)[0]
-assert "mov bx,64" in ready and "mov cx,0xffff" in ready
+assert "call disk_timer_start" in ready and ready.count("call disk_timer_pending") == 2
+assert "mov cx,0xffff" not in ready
 assert "test al,0x40" in ready and "test al,0x80" in ready
 assert ready.index("test al,0x40") < ready.index("test al,0x80")
 assert "mov cx,10" in ready and "mov dx,0xfdc1" in ready
@@ -102,9 +103,12 @@ assert seek.index("mov al,0x0b") < seek.index("mov al,0x1b")
 assert "cmp al,ch" in seek and "mov [fdc_cylinder+si],ch" in seek
 assert fdc.index("call dma_mask\n    call fdc_seek") < fdc.index("call dma_program")
 wait = bios.split("fdc_wait_idle:", 1)[1].split("fdc_forget_all:", 1)[0]
-assert "test al,1" in wait and "mov bx,64" in wait and "mov cx,0xffff" in wait
-assert "dec bx" in wait and "jnz .retry" in wait
-assert "push bx" in wait and "pop bx" in wait
+assert "test al,1" in wait and "call disk_timer_start" in wait
+assert "call disk_timer_pending" in wait and "jz .poll" in wait
+assert "mov cx,0xffff" not in wait
+timer = bios.split("disk_timer_start:", 1)[1].split('%include "src/cbios_hdd.inc"', 1)[0]
+assert "mov ax,0x9f8c" in timer and "mov dx,0xfd3e" in timer
+assert "mov dx,0xfd39" in timer and "test al,4" in timer
 assert cache.count("jmp fdc_forget_all") == 2
 
 # All supported MDC geometries, including the largest ALV/DSM.

@@ -785,21 +785,16 @@ fdc2d_transfer:
     loop .command_delay
 
     ; Poll with the command-specific error mask; AH survives IN AL.
-    push bx
-    mov bx,8
-.poll_again:
-    mov cx,0xffff
+    call disk_timer_start
 .poll:
     in al,dx
     test al,ah
     jnz .poll_failed
     test al,0x03            ; BUSY or DRQ
     jz .poll_done
-    loop .poll
-    dec bx
-    jnz .poll_again
+    call disk_timer_pending
+    jz .poll
 .poll_failed:
-    pop bx
     and al,ah
     test al,0x40            ; write protected (only on write commands)
     jz .fail
@@ -808,7 +803,6 @@ fdc2d_transfer:
     stc                     ; caller masks DMA and aborts
     ret
 .poll_done:
-    pop bx
     call dma_terminal
     jz .fail                ; selected DMA channel did not reach TC
     clc
@@ -944,27 +938,16 @@ fdc_check_write:
 write_protect_msg db 13,10,"Write protected",13,10,0
 
 fdc_wait_idle:
-    ; The timed FDC models physical head travel. A 0x1B SEEK can
-    ; take 76 * 30 ms + settling (over two seconds on 2HD).
-    ; The former single 0xFFFF poll loop timed out mid-SEEK and
-    ; turned ordinary BDOS reads into Bad Sector errors.
-    ; Keep a bounded timeout, but permit full-stroke positioning.
-    push bx
-    push cx
-    mov bx,64
-.retry:
-    mov cx,0xffff
+    ; 15-second hardware deadline also covers full-stroke SEEK.
+    call disk_timer_start
 .poll:
     in al,dx
     test al,1
-    jz .done                 ; TEST clears CF
-    loop .poll
-    dec bx
-    jnz .retry
+    jz .done
+    call disk_timer_pending
+    jz .poll
     stc
 .done:
-    pop cx
-    pop bx
     ret
 
 ; Cold init and cache reset/media login must forget hardware positions.
@@ -1093,6 +1076,33 @@ disk_retry:
 .bad:
     stc
 .done:
+    ret
+
+; PTM timer 3: 19200 Hz / 8, 15 s, continuous, no IRQ.
+; Reload clears stale timeout. Preserve registers; pending returns ZF=1.
+disk_timer_start:
+    push ax
+    push dx
+    pushf
+    cli
+    mov dx,0xfd3e
+    mov ax,0x9f8c
+    out dx,al
+    inc dx
+    mov al,ah
+    out dx,al
+    popf
+    pop dx
+    pop ax
+    ret
+disk_timer_pending:
+    push ax
+    push dx
+    mov dx,0xfd39
+    in al,dx
+    test al,4
+    pop dx
+    pop ax
     ret
 
 %include "src/cbios_hdd.inc"

@@ -29,6 +29,19 @@ relocate:
     xor ax,ax
     mov ss,ax
     mov sp,0x9000             ; private IPL stack
+    ; Release PTM reset, select CR3, external clock /8, no IRQ.
+    mov dx,0xfd39
+    mov al,1
+    out dx,al
+    dec dx
+    mov al,0x80
+    out dx,al
+    inc dx
+    xor al,al
+    out dx,al
+    dec dx
+    inc ax
+    out dx,al
     push cs
     pop ds
     mov dx,SER_STATUS
@@ -151,26 +164,20 @@ read_run:
     mov dx,FDC_CMD
     mov al,0x80
     out dx,al                 ; FDC READ
-    push si
-    mov si,8
-.poll_again:
-    mov cx,0xffff
+    call disk_timer_start
 .poll:
     in al,dx
     test al,0x10
     jnz .poll_bad
     test al,3                 ; BUSY or DRQ
     jz .poll_complete
-    loop .poll
-    dec si
-    jnz .poll_again
+    call disk_timer_pending
+    jz .poll
 .poll_bad:
-    pop si
     mov al,0xd0
     out dx,al
     jmp .bad
 .poll_complete:
-    pop si
 .complete:
     or al,al
     jnz .bad
@@ -237,12 +244,13 @@ type1:
     ret
 
 wait_type1_idle:
-    mov cx,0xffff
+    call disk_timer_start
 .poll:
     in al,dx
     test al,1                 ; Type I bit 1 is INDEX, not DRQ
     jz .done
-    loop .poll
+    call disk_timer_pending
+    jz .poll
     stc
 .done:
     ret
@@ -250,5 +258,32 @@ wait_type1_idle:
 transfer_bytes dw 0
 physical_cyl db 0xff
 boot_unit db 0
+
+; PTM timer 3: 19200 Hz / 8, 15 s, continuous, no IRQ.
+; Reload clears stale timeout. Preserve registers; pending returns ZF=1.
+disk_timer_start:
+    push ax
+    push dx
+    pushf
+    cli
+    mov dx,0xfd3e
+    mov ax,0x9f8c
+    out dx,al
+    inc dx
+    mov al,ah
+    out dx,al
+    popf
+    pop dx
+    pop ax
+    ret
+disk_timer_pending:
+    push ax
+    push dx
+    mov dx,0xfd39
+    in al,dx
+    test al,4
+    pop dx
+    pop ax
+    ret
 
 times 0x200-($-$$) db 0

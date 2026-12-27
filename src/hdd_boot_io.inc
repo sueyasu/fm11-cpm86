@@ -98,12 +98,13 @@ hdd_result_wait:
     push cx
     push dx
     mov dx,0xfdc0
-    mov cx,0xffff
+    call disk_timer_start
 .poll:
     in al,dx
     test al,0x40            ; MDC result ready
     jnz .ready
-    loop .poll
+    call disk_timer_pending
+    jz .poll
     jmp .fail
 .ready:
     mov dx,0xfdc1

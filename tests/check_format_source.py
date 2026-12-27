@@ -108,9 +108,9 @@ assert "jmp     reset_exit" in failed
 # FORMAT /S reads 62 physical resident sectors and may need full-stroke
 # timed seeks. Reject the former single 0xFFFF-cycle timeout.
 seek_wait = source.split("floppy_idle:", 1)[1].split("; ----- Single physical", 1)[0]
-assert "mov     bx,64" in seek_wait
-assert "mov     cx,0ffffh" in seek_wait
-assert "dec     bx" in seek_wait and "jnz     fp_idle_retry" in seek_wait
+assert "call    disk_timer_start" in seek_wait
+assert "call    disk_timer_pending" in seek_wait and "jz      fp_poll" in seek_wait
+assert "mov     cx,0ffffh" not in seek_wait
 assert "push    bx" in seek_wait and "pop     bx" in seek_wait
 assert "call    floppy_position" in source
 assert "positioned_drive db     0ffh" in source
@@ -127,8 +127,9 @@ assert transfer.index("mov     ah,09ch") < transfer.index("test    Byte Ptr dma_
 assert "or      bx,bx" in transfer and "jz      fdf_dma_page_ok" in transfer
 # MDC commands start only from command-ready state; a stale result
 # phase is drained, never read as SENSE model data (as in CBIOS).
-ready = source.split("hdd_ready:", 1)[1].split("hdd_result_wait:", 1)[0]
-assert "mov     bx,64" in ready and "mov     cx,0ffffh" in ready
+ready = source.split("\nhdd_ready:", 1)[1].split("hdd_result_wait:", 1)[0]
+assert "call    disk_timer_start" in ready and ready.count("call    disk_timer_pending") == 2
+assert "mov     cx,0ffffh" not in ready
 assert ready.index("test    al,040h") < ready.index("test    al,080h")
 assert "mov     cx,10" in ready
 assert source.count("call    hdd_ready") == 3

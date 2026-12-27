@@ -72,12 +72,13 @@ hdd_wait:
     push cx
     push dx
     mov dx,0xfdc0
-    mov cx,0xffff
+    call disk_timer_start
 .poll:
     in al,dx
     test al,0x40
     jnz .ready
-    loop .poll
+    call disk_timer_pending
+    jz .poll
     jmp .fail
 .ready:
     mov dx,0xfdc1
@@ -111,19 +112,17 @@ hdd_ready:
     push bx
     push cx
     push dx
-    mov bx,64
+    call disk_timer_start
 .outer:
     mov dx,0xfdc0
-    mov cx,0xffff
 .poll:
     in al,dx
     test al,0x40            ; stale result phase pending?
     jnz .drain
     test al,0x80            ; command-ready?
     jnz .ready
-    loop .poll
-    dec bx
-    jnz .outer
+    call disk_timer_pending
+    jz .poll
     stc
     jmp short .done
 .drain:
@@ -132,8 +131,8 @@ hdd_ready:
 .drain_loop:
     in al,dx
     loop .drain_loop
-    dec bx                  ; a stuck result bit stays bounded
-    jnz .outer
+    call disk_timer_pending
+    jz .outer
     stc
     jmp short .done
 .ready:
