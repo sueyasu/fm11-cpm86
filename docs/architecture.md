@@ -24,16 +24,18 @@ out at 0400:4000 (physical 08000h), just below the disk workspace. The CCP/BDOS 
 
 The fixed FAR stubs sit at the end of the 0x1900-byte slot; the bytes
 between `bios_used_end` and those stubs are padding kept as room for
-future expansion, not a size target. Measured at REF86-4 from the
+future expansion, not a size target. Before the single-sector cleanup, measured at REF86-4 from the
 NASM listing (`bios_used_end` offset and the padding `times` count);
 the 32-byte tail after the stubs holds `resolve_boot_drive`
 (24 bytes, 8 bytes spare) in every configuration:
 
 | Configuration | CBIOS used | Padding before stubs |
 |---|---:|---:|
-| Default (MULTI_SECTOR=0) | 0x1415 (5,141) | 1,219 |
-| MULTI_SECTOR=1 | 0x1427 (5,159) | 1,201 |
+| Local console | 0x1415 (5,141) | 1,219 |
 | Serial console (CONSOLE_LOCAL=0) | 0x13ED (5,101) | 1,259 |
+
+The removed comparison build is no longer supported. The current single-record
+implementation has slightly more padding.
 
 ## Cold-boot RAM detection and CP/M-86 Memory Region Table
 

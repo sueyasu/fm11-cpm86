@@ -7,9 +7,6 @@ cpu 8086
 bits 16
 org 0
 
-%ifndef MULTI_SECTOR
-%define MULTI_SECTOR 0
-%endif
 
 SER_STATUS equ 0xFD07
 DMA_ADDR   equ 0x12
@@ -78,32 +75,16 @@ boot:
     mov di,1                  ; C0/H1: first 256-byte resident sector
     mov si,1                  ; C0/H0 contains 128-byte FM IPL sectors
 .loop:
-%if MULTI_SECTOR
-    ; Determine bytes to end of this side-track, then clip to image end.
-    mov ax,27
-    sub ax,si
-    mov cl,8
-    shl ax,cl
-    mov cx,0x7E00
-    sub cx,bx
-    cmp ax,cx
-    jbe .count_ready
-    mov ax,cx
-.count_ready:
-%else
     mov ax,256
-%endif
     mov [cs:transfer_bytes],ax
     call read_run
     jc halt
     add bx,[cs:transfer_bytes]
     cmp bx,0x7E00
     je loaded
-%if !MULTI_SECTOR
     inc si
     cmp si,27
     jb .loop
-%endif
     mov si,1
     inc di
     cmp di,2
@@ -169,11 +150,7 @@ read_run:
     mov al,1
     out dx,al                 ; unmask DMA CH1
     mov dx,FDC_CMD
-%if MULTI_SECTOR
-    mov al,0x90
-%else
     mov al,0x80
-%endif
     out dx,al                 ; FDC READ
     push si
     mov si,8

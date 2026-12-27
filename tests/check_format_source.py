@@ -23,6 +23,10 @@ assert len(normalized) == len(set(normalized)), (
     sorted(symbol for symbol in set(normalized) if normalized.count(symbol) > 1),
 )
 assert "HDD_SECTOR     equ" not in source
+assert "FMT_MULTI" not in source
+assert not re.search(r"mov\s+Byte Ptr dma_command,(?:090h|0b0h)", source, re.I)
+assert "mov     Word Ptr dma_length,256" in source
+assert "dec     Word Ptr remaining" in source
 
 assert not re.search(r"\[(?:si|di|bx|bp)\s*\+\s*\d+\]", instructions,re.I)
 assert not re.search(r"\b(?:es|cs|ss|ds):\s*\[", instructions,re.I)

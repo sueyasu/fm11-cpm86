@@ -21,7 +21,7 @@ section .text follows=.header align=16 vstart=0
 code_start:
 """
 
-def translate(path, multi_sector=0, include_dir=None):
+def translate(path, include_dir=None):
     lines = [HEADER]
     segment = None
     for raw in path.read_text(encoding="ascii").rstrip("\x1a\r\n").splitlines():
@@ -56,9 +56,6 @@ def translate(path, multi_sector=0, include_dir=None):
         if rs:
             lines.append(f"{rs[1]}: times {rs[2]} db 0")
             continue
-        if re.match(r"FMT_MULTI\s+equ\s", line, re.I):
-            lines.append(f"FMT_MULTI equ {multi_sector}")
-            continue
         if re.match(r"(?:\w+\s+)?(?:db|dw|dd|equ)\s", line, re.I):
             lines.append(line)
             continue
@@ -78,13 +75,12 @@ def main():
     p.add_argument("source", type=Path)
     p.add_argument("output", type=Path)
     p.add_argument("--nasm", default="nasm")
-    p.add_argument("--multi-sector", type=int, choices=(0, 1), default=0)
     p.add_argument("--include-dir", type=Path)
     a = p.parse_args()
     a.output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
         asm = Path(tmp)/"command.asm"
-        asm.write_text(translate(a.source, a.multi_sector, a.include_dir), encoding="ascii")
+        asm.write_text(translate(a.source, a.include_dir), encoding="ascii")
         subprocess.run([a.nasm, "-f", "bin", str(asm), "-o", str(a.output)], check=True)
 
 if __name__ == "__main__":

@@ -26,7 +26,6 @@ MODE_DATA      equ     0
 MODE_SYSTEM    equ     1
 MODE_LOW       equ     2
 RES_SECTORS    equ     62
-FMT_MULTI      equ     0       ; single-sector DMA by default
 FMT_FILL       equ     0e5h
 FMT_TRACK2D    equ     6400
 FMT_TRACK2HD   equ     10900
@@ -851,9 +850,6 @@ is_template:
         cld
         rep     movsw
         pop     es
-        mov     al,FMT_MULTI
-        or      al,al
-        jnz     is_multi_ipl
         mov     Word Ptr image_offset,0
 is_single_ipl:
         mov     ax,Word Ptr track_ptr
@@ -874,17 +870,6 @@ is_single_size:
         call    advance_sector
         dec     Word Ptr remaining
         jnz     is_single_ipl
-        jmp     is_written
-is_multi_ipl:
-        mov     ax,Word Ptr track_ptr
-        mov     Word Ptr dma_ptr,ax
-        mov     Word Ptr dma_length,512
-        mov     Byte Ptr dma_command,0b0h
-        mov     Byte Ptr dma_write,1
-        call    physical_dma_transfer
-        jnc     is_written
-        jmp     is_fail
-is_written:
         call    position_resident
         mov     Byte Ptr run_mode,1
         jmp     resident_runs
@@ -902,35 +887,15 @@ verify_system:
         jmp     resident_runs
 
 ; Run mode: 0 save source, 1 install, 2 compare read-back.
-; All resident sectors are 256 bytes. Clip at side-track and image end.
+; All resident sectors are 256 bytes. Transfer one sector per command.
 resident_runs:
         mov     Word Ptr image_offset,0
         mov     Word Ptr remaining,RES_SECTORS
 rr_loop:
-        xor     ax,ax
-        mov     al,Byte Ptr sectors_per_side
-        sub     al,Byte Ptr io_sector
-        inc     ax
-        cmp     ax,Word Ptr remaining
-        jbe     rr_count
-        mov     ax,Word Ptr remaining
-rr_count:
-        mov     dx,FMT_MULTI
-        or      dx,dx
-        jnz     rr_count_ready
-        mov     ax,1
-rr_count_ready:
-        mov     Word Ptr run_count,ax
-        mov     ah,al
-        xor     al,al
-        mov     Word Ptr dma_length,ax
+        mov     Word Ptr dma_length,256
         mov     ax,Word Ptr track_ptr
         mov     Word Ptr dma_ptr,ax
         mov     Byte Ptr dma_command,080h
-        cmp     Word Ptr run_count,1
-        je      rr_read_cmd
-        mov     Byte Ptr dma_command,090h
-rr_read_cmd:
         mov     Byte Ptr dma_write,0
         cmp     Byte Ptr run_mode,1
         jne     rr_transfer
@@ -946,10 +911,6 @@ rr_read_cmd:
         rep     movsw
         pop     es
         mov     Byte Ptr dma_command,0a0h
-        cmp     Word Ptr run_count,1
-        je      rr_write_cmd
-        mov     Byte Ptr dma_command,0b0h
-rr_write_cmd:
         mov     Byte Ptr dma_write,1
 rr_transfer:
         call    physical_dma_transfer
@@ -979,12 +940,9 @@ rr_compare:
 rr_advance:
         mov     ax,Word Ptr dma_length
         add     Word Ptr image_offset,ax
-        mov     cx,Word Ptr run_count
-        sub     Word Ptr remaining,cx
+        dec     Word Ptr remaining
         jz      rr_done
-rr_step:
         call    advance_sector
-        loop    rr_step
         jmp     rr_loop
 rr_done:
         cmp     Byte Ptr run_mode,0
@@ -1970,7 +1928,6 @@ io_write        db      0
 io_size         dw      256
 image_offset    dw      0
 remaining       dw      0
-run_count       dw      0
 run_mode        db      0
 dma_ptr         dw      0
 dma_length      dw      0

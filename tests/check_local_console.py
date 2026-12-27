@@ -66,7 +66,8 @@ wait = local.split("local_conin:", 1)[1].split("local_key_valid   db", 1)[0]
 assert "\n    hlt" not in wait.lower()
 assert "sti\n    nop\n    db 0x87,0xdb,0x87,0xd2" in wait
 assert "pushf\n    cli" in wait and "popf" in wait
-assert "MULTI_SECTOR ?= 0" in makefile
+assert "MULTI_SECTOR has been removed" in makefile
+assert "-DMULTI_SECTOR" not in makefile and "test-variants:" not in makefile
 # The polling-only compatibility profile is gone: the IRQ keyboard
 # path (with its runtime INKEY2 fallback) is always assembled.
 assert "CONSOLE_IRQ" not in makefile

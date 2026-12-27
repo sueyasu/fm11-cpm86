@@ -77,6 +77,9 @@ assert "and al,ah" in fdc and "test al,0x40" in fdc
 assert "mov byte [disk_attempts],1" in fdc
 assert "out dx,al\n    mov cx,16" in fdc and "loop .command_delay" in fdc
 assert "test al,0x03" in fdc
+assert "fdc_run" not in bios and "or al,0x10" not in fdc
+assert "mov ax,255" in fdc
+assert "MULTI_SECTOR" not in bios and "MULTI_SECTOR" not in cache
 
 # Type I positioning precedes the transfer with DMA masked. Position
 # cache indexes the logical drive, not the shared controller register.
