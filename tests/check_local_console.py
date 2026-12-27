@@ -58,6 +58,15 @@ for item in (
 ):
     assert item in local, f"missing local console feature: {item}"
 
+server = cbios
+# READY, HALT and DONE all share a real-time, half-second PTM deadline.
+sub = local.split("local_subcall:", 1)[1].split("sub_wait:", 1)[0]
+assert sub.count("call sub_wait") == 3 and "mov cx,0xffff" not in sub
+assert "jnc .install\n    xor al,al\n    out dx,al" in sub  # release on HALT failure
+wait_sub = local.split("sub_wait:", 1)[1].split(".ok:", 1)[0]
+assert "call sub_timer_start" in wait_sub and "call disk_timer_pending" in wait_sub
+assert "mov ax,0xaf04" in server and "mov ax,0x9f8c" in server
+
 assert local.count("mov byte [local_seq_count],2") == 1
 assert "local_poll:" in local
 assert "local_const:" in local

@@ -1082,11 +1082,16 @@ disk_retry:
 ; Reload clears stale timeout. Preserve registers; pending returns ZF=1.
 disk_timer_start:
     push ax
+    mov ax,0x9f8c
+    jmp short timer_load
+sub_timer_start:
+    push ax
+    mov ax,0xaf04           ; 1199 = 0.5 s at 2400 Hz
+timer_load:
     push dx
     pushf
     cli
     mov dx,0xfd3e
-    mov ax,0x9f8c
     out dx,al
     inc dx
     mov al,ah
