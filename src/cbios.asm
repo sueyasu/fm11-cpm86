@@ -316,24 +316,26 @@ serial_putc:
 ; Preserves all registers and skips serial output if TXRDY never appears.
 serial_putc_mirror:
     push ax
-    push cx
     push dx
     mov ah,al
     mov dx,SER_STATUS
-    mov cx,0xffff
+    in al,dx
+    test al,SER_TX_READY
+    jnz .ready
+    call sub_timer_start        ; shared 0.5-second PTM deadline
 .wait:
     in al,dx
     test al,SER_TX_READY
     jnz .ready
-    loop .wait
+    call disk_timer_pending
+    jz .wait
     jmp short .done
 .ready:
-    mov dx,SER_DATA
+    dec dx                     ; SER_STATUS -> SER_DATA
     mov al,ah
     out dx,al
 .done:
     pop dx
-    pop cx
     pop ax
     ret
 

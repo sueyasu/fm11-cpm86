@@ -45,7 +45,10 @@ assert "call local_putc" in conout
 assert "call serial_putc" in conout
 assert "call serial_putc_mirror" in conout
 assert conout.index("call local_putc", conout.index(".mirror:")) < conout.index("call serial_putc_mirror")
-assert "loop .wait" in source.split("\nserial_putc_mirror:\n", 1)[1].split("\nserial_puts:\n", 1)[0]
+mirror = source.split("\nserial_putc_mirror:\n", 1)[1].split("\nHOME:\n", 1)[0]
+assert "call sub_timer_start" in mirror and "call disk_timer_pending" in mirror
+assert "loop .wait" not in mirror and "jz .wait" in mirror
+assert "jz .wait" in source.split("\nserial_putc:\n", 1)[1].split("\nserial_putc_mirror:\n", 1)[0]
 assert '%include "src/cbios_local_console.inc"' in source
 assert source.count('%include "src/cbios_local_console.inc"') == 1
 print("PASS: runtime IOBYTE TTY/CRT/dual-input UC1 console routing and bounded mirror")
