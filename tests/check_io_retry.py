@@ -134,3 +134,10 @@ assert "hdd_lba_lo dw 0\nhdd_lba_hi dw 0" in hdd
 run = cache.split("cache_disk_run:", 1)[1].split("; Flush both windows", 1)[0]
 assert run.index("mov di,bx") < run.index("shl di,cl") < run.index("call dma_linear")
 print("PASS: shared 8237 DMA, bounded retries, FDC recovery and nine MDC geometries")
+
+# Reload must acknowledge stale T3 status in every native/diagnostic IPL.
+for name in ("cbios.asm", "cbios_diag.asm", "fdc2d_diag.asm", "ipl_2d.asm", "ipl_2hd.asm", "ipl_hdd.asm"):
+    source = Path("src", name).read_text()
+    code = "\n".join(line.split(";", 1)[0].strip() for line in source.splitlines())
+    assert "out dx,al\ninc dx\nmov al,ah\nout dx,al\nmov dl,0x39\nin al,dx\nmov dl,0x3e\nin al,dx\npopf" in code, name
+print("PASS: explicit T3 timeout acknowledgement on all reloads")
