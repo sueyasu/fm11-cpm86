@@ -135,6 +135,7 @@ INIT:
     call local_putc
 %endif
     call local_irq_init
+    call serial_irq_init
     sti
     call print_startup
     ; Restore the CCP cold-entry drive after console output.
@@ -178,21 +179,13 @@ CONST:
     cmp al,3                 ; UC1: either input makes console ready
     je .shared
 .serial:
-    push dx
-    mov dx,SER_STATUS
-    in al,dx
-    test al,SER_RX_READY
-    mov al,0
-    jz .serial_done
-    dec al
-.serial_done:
-    pop dx
+    call serial_const
     jmp short .done
 .local:
     call local_const
     jmp short .done
 .shared:
-    ; local_const only caches a local key; it never consumes serial data.
+    ; Both readiness checks leave buffered input available for CONIN.
     call local_const
     or al,al
     jnz .done
@@ -203,7 +196,7 @@ CONST:
     ret
 
 CONIN:
-    ; TTY/BAT read USART0, CRT reads local; UC1 polls both inputs.
+    ; TTY/BAT read the USART0 FIFO, CRT reads local; UC1 checks both.
     push bx
     mov bh,ah
     mov al,[iobyte]
@@ -213,13 +206,11 @@ CONIN:
     cmp al,3
     je .shared
 .serial_wait:
-    push dx
-    mov dx,SER_STATUS
-    in al,dx
-    test al,SER_RX_READY
-    pop dx
-    jz .serial_wait
-    jmp short .serial_read
+    call serial_const
+    or al,al
+    jnz .serial_read
+    call serial_idle
+    jmp short .serial_wait
 .local:
     call local_conin
     jmp short .done
@@ -229,11 +220,8 @@ CONIN:
 .shared_wait:
     call local_const
     mov bl,al               ; FFh if a local byte is buffered
-    push dx
-    mov dx,SER_STATUS
-    in al,dx
-    test al,SER_RX_READY
-    pop dx
+    call serial_const
+    or al,al
     jz .no_serial
     test bl,bl
     jz .shared_serial
@@ -245,15 +233,13 @@ CONIN:
     jmp short .done
 .no_serial:
     test bl,bl
-    jz .shared_wait
-    jmp short .shared_local
+    jnz .shared_local
+    call serial_idle
+    jmp short .shared_wait
 .shared_serial:
     mov byte [uc1_next],0   ; prefer local next time
 .serial_read:
-    push dx
-    mov dx,SER_DATA
-    in al,dx
-    pop dx
+    call serial_get
 .done:
     mov ah,bh
     pop bx
@@ -297,6 +283,124 @@ READER:
 LISTST:
     mov al,0xFF
     ret
+
+; USART0 receive IRQ: FD02 bit 2 -> 8259 IRQ4 (INT 0Ch).
+; FD02 is write-only. CBIOS owns the mask and uses no other FD02
+; sources; local keyboard ATTENTION (IRQ3) is independently routed.
+; Keep TX masked and preserve the USART MODE/CMD/DTR from the IPL.
+serial_irq_init:
+    push ax
+    push dx
+    push ds
+    xor ax,ax
+    mov ds,ax
+    mov word [0x0c*4],serial_irq_handler
+    mov [0x0c*4+2],cs
+    pop ds
+    mov word [serial_head],ax
+    mov dx,0xfd02
+    mov al,0x04
+    out dx,al
+    in al,1
+    and al,0xef
+    out 1,al
+    pop dx
+    pop ax
+    ret
+
+; IRQ4 can arrive with arbitrary DS and DF. Never touch the display
+; mailbox, disk/PTM timers or BDOS. Drain RXRDY before specific EOI,
+; including bytes that arrive while the interrupt is in service.
+serial_irq_handler:
+    push ax
+    push ds
+    push cs
+    pop ds
+    call serial_rx_fill
+    mov al,0x64
+    out 0,al
+    pop ds
+    pop ax
+    iret
+
+; DS=CS, IF=0. Producer shared by ISR and compatibility fallback.
+; Preserve AX/BX/DX. A full ring drops newest, never unread bytes.
+; Continue reading the UART even when full to deassert RXRDY/IRQ4.
+serial_rx_fill:
+    push ax
+    push bx
+    push dx
+    mov dx,SER_STATUS
+.next:
+    in al,dx
+    test al,SER_RX_READY
+    jz .done
+    dec dx
+    in al,dx
+    inc dx
+    xor bx,bx
+    mov bl,[serial_head]
+    mov ah,bl
+    inc ah
+    cmp ah,[serial_tail]
+    je .next
+    mov [serial_fifo+bx],al
+    mov [serial_head],ah
+    jmp short .next
+.done:
+    pop dx
+    pop bx
+    pop ax
+    ret
+
+; Non-consuming status. If empty, opportunistically collect a pending
+; byte with IRQs excluded (older emulators or callers with IF clear).
+; Normally the ISR has already queued incoming bytes.
+serial_const:
+    mov al,[serial_tail]
+    cmp al,[serial_head]
+    jne .ready
+    pushf
+    cli
+    call serial_rx_fill
+    popf
+    mov al,[serial_tail]
+    cmp al,[serial_head]
+    jne .ready
+    mov al,0
+    ret
+.ready:
+    mov al,0xff
+    ret
+
+; Single foreground consumer; producer never overwrites unread data.
+; Called only after serial_const returned ready. Preserve BX and AH.
+serial_get:
+    push bx
+    xor bx,bx
+    mov bl,[serial_tail]
+    mov al,[serial_fifo+bx]
+    inc bl
+    mov [serial_tail],bl
+    pop bx
+    ret
+
+; Same IF-preserving wait/idle hint as the local keyboard path.
+; Avoid HLT dependencies on legacy emulators; allow pending IRQs
+; even if CP/M enters CONIN with IF clear.
+serial_idle:
+    pushf
+    sti
+    nop
+    db 0x87,0xdb,0x87,0xd2
+    popf
+    ret
+
+; 255 usable bytes; 8-bit indices wrap naturally. In the resident
+; image so the DMA buffer, cold stack, DPH workspace and TPA stay put.
+serial_head db 0
+serial_tail db 0
+serial_fifo: times 256 db 0
 
 serial_putc:
     push dx
