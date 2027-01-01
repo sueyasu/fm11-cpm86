@@ -9,11 +9,11 @@
 ;        /S installs an IPL and system resident; HDD /L is unsupported.
 ;
 ; A..D = 2D unit 0..3 (FD18h, 8237 CH0, 40x2x16x256)
-; E..H = 2HD unit 0..3 (FD30h, 8237 CH1, 77x2x26x256,
-;          first physical side 26x128-byte FM sectors).
+; E..H = 2HD unit 0..3 (FD30h, 8237 CH1, 77x2x8x1024, all MFM).
 ; 2D /S IPL: first two 256-byte sectors, resident from C0/H0/S3.
-; 2HD /S IPL: first four 128-byte sectors, resident from C0/H1/S1.
-; The resident image is always 62x256 bytes (0x3E00).
+; 2HD /S IPL: first 1024-byte sector, resident from C0/H1/S1.
+; Resident image is 0x3E00 bytes: 62x256 (2D/HDD) or 16x1024
+; (2HD; last 512 bytes are padding).
 ;
 ; ASM86 FORMAT.A86
 ; GENCMD FORMAT
@@ -26,6 +26,10 @@ MODE_DATA      equ     0
 MODE_SYSTEM    equ     1
 MODE_LOW       equ     2
 RES_SECTORS    equ     62
+RES_SECTORS_HD equ     16
+RES_BYTES      equ     03e00h
+RES_PADDED     equ     04000h
+FMT_OVERHEAD   equ     82
 FMT_FILL       equ     0e5h
 FMT_TRACK2D    equ     6400
 FMT_TRACK2HD   equ     10900
@@ -397,16 +401,8 @@ find_source:
         mov     al,[bx]
         pop     bx
         pop     ds
-        cmp     al,0
-        jne     FDF_SKIP_028
-        jmp     fs_source_ok
-FDF_SKIP_028:
-        cmp     al,4
-        je     FDF_SKIP_029
         cmp     al,HDD_DRIVE
-        je     FDF_SKIP_029
-        jmp     fs_source_bad
-FDF_SKIP_029:
+        ja      fs_source_bad
 fs_source_ok:
         mov     Byte Ptr source_drive,al
         clc
@@ -426,19 +422,22 @@ FDF_SKIP_033:
         sub     al,4
         mov     Byte Ptr io_unit,al
         mov     Byte Ptr io_channel,1
-        mov     Byte Ptr sectors_per_side,26
+        mov     Byte Ptr sectors_per_side,8
         mov     Byte Ptr cylinders,77
+        mov     Word Ptr physical_bytes,1024
         ret
 sg_2d:
         mov     Byte Ptr io_unit,al
         mov     Byte Ptr io_channel,0
         mov     Byte Ptr sectors_per_side,16
         mov     Byte Ptr cylinders,40
+        mov     Word Ptr physical_bytes,256
         ret
 
-; The source disk stores its 0x3E00-byte image in 62 sectors.
+; Save the source resident (62 sectors on 2D/HDD, 16 on 2HD).
 ; Copy into a separate transient buffer, never snapshot loaded RAM.
 save_resident:
+        call    clear_resident_padding
         cmp     Byte Ptr source_drive,HDD_DRIVE
         jne     sr_floppy_source
         call    hdd_sense
@@ -461,15 +460,7 @@ sr_positioned:
         mov     Word Ptr image_offset,0
         mov     Word Ptr remaining,RES_SECTORS
 sr_loop:
-        cmp     Byte Ptr source_drive,HDD_DRIVE
-        jne     sr_fdc_read
         call    hdd_read_sector
-        jnc     FDF_SKIP_034
-        jmp     sr_error
-sr_fdc_read:
-        mov     Word Ptr io_size,256
-        mov     Byte Ptr io_write,0
-        call    disk_transfer
         jnc     FDF_SKIP_034
         jmp     sr_error
 FDF_SKIP_034:
@@ -490,13 +481,7 @@ FDF_SKIP_034:
         pop     si
         pop     cx
         add     Word Ptr image_offset,256
-        cmp     Byte Ptr source_drive,HDD_DRIVE
-        jne     sr_advance_fd
         call    hdd_advance
-        jmp     sr_advanced
-sr_advance_fd:
-        call    advance_sector
-sr_advanced:
         dec     Word Ptr remaining
         jz     FDF_SKIP_035
         jmp     sr_loop
@@ -524,6 +509,10 @@ sr_error:
 ; existing 2D and 2HD resident images; an unexpected CBIOS fails
 ; safely before the target disk is changed.
 patch_system_boot_drive:
+        call    check_resident_geometry
+        jnc     ps_geometry_ok
+        jmp     ps_bad
+ps_geometry_ok:
         mov     si,offset system_image+02500h
         cmp     Byte Ptr [si],0e9h
         je      PS_SKIP_001
@@ -616,6 +605,45 @@ ps_bad:
         stc
         ret
 
+; Reject old mixed-density CBIOS as a source for /S. The two
+; contiguous 15-byte floppy DPBs are stable on all MFM-1 boot variants.
+check_resident_geometry:
+        push    es
+        push    ds
+        pop     es
+        mov     si,offset system_image+02500h
+        mov     bx,01900h-30+1
+crg_scan:
+        push    si
+        mov     di,offset floppy_dpb_pair
+        mov     cx,30
+        cld
+        repe    cmpsb
+        pop     si
+        je      crg_ok
+        inc     si
+        dec     bx
+        jnz     crg_scan
+        pop     es
+        stc
+        ret
+crg_ok:
+        pop     es
+        clc
+        ret
+
+clear_resident_padding:
+        push    es
+        push    ds
+        pop     es
+        mov     di,offset system_image+RES_BYTES
+        mov     cx,256          ; 512-byte resident padding
+        xor     ax,ax
+        cld
+        rep     stosw
+        pop     es
+        ret
+
 position_resident:
         mov     Byte Ptr io_cyl,0
         mov     Byte Ptr io_head,0
@@ -647,8 +675,8 @@ adv_done:
 
 ; Generate and write every physical side-track with WD17xx F0h.
 ; 2D: 40 cylinders, 2 sides, 16 IDs, 256 byte data, 6400 DMA bytes.
-; 2HD: 77 cylinders, 2 sides, 26 IDs, 256 byte data, 10900 DMA bytes.
-; C0/H0 on 2HD is FM with 128 byte records and N=0.
+; 2HD: 77 cylinders, 2 sides, 8 IDs, 1024 byte data, 10900 DMA bytes.
+; All tracks use MFM, including C0/H0.
 initialize_media:
         mov     Byte Ptr io_sector,1
         mov     Byte Ptr io_cyl,0
@@ -696,17 +724,11 @@ ctb_good:
 build_format_track:
         call    choose_track_buffer
         mov     Word Ptr track_length,FMT_TRACK2D
-        mov     Word Ptr fmt_secbytes,256
         mov     Byte Ptr fmt_n,1
         cmp     Byte Ptr io_channel,0
         je      bft_geometry_done
         mov     Word Ptr track_length,FMT_TRACK2HD
-        cmp     Byte Ptr io_cyl,0
-        jne     bft_geometry_done
-        cmp     Byte Ptr io_head,0
-        jne     bft_geometry_done
-        mov     Word Ptr fmt_secbytes,128
-        mov     Byte Ptr fmt_n,0
+        mov     Byte Ptr fmt_n,3
 bft_geometry_done:
         push    es
         push    di
@@ -719,14 +741,8 @@ bft_geometry_done:
         mov     cx,Word Ptr track_length
         cld
         mov al,4eh
-        cmp Byte Ptr fmt_n,0
-        jne bft_fill_new
-        mov al,0ffh
-bft_fill_new:
         rep stosb
         mov di,Word Ptr track_ptr
-        cmp Byte Ptr fmt_n,0
-        je bft_fm_index_new
         mov cx,80
         mov al,4eh
         rep stosb
@@ -740,21 +756,6 @@ bft_fill_new:
         stosb
         mov cx,32
         mov al,4eh
-        jmp short bft_index_gap_new
-bft_fm_index_new:
-        xor ax,ax
-        stosb
-        mov cx,40
-        mov al,0ffh
-        rep stosb
-        mov cx,6
-        xor ax,ax
-        rep stosb
-        mov al,0fch
-        stosb
-        mov cx,12
-        mov al,0ffh
-bft_index_gap_new:
         rep stosb
         mov bl,1
 bft_sector_new:
@@ -775,7 +776,7 @@ bft_sector_new:
         call format_sync
         mov al,0fbh
         stosb
-        mov cx,Word Ptr fmt_secbytes
+        mov cx,Word Ptr physical_bytes
         mov al,FMT_FILL
         rep stosb
         mov al,0f7h
@@ -789,28 +790,20 @@ bft_sector_new:
         pop cx
         pop di
         pop es
+        clc
         ret
 
 format_sync:
         xor ax,ax
-        mov cx,6
-        cmp Byte Ptr fmt_n,0
-        je sync_emit
         mov cx,12
         rep stosb
         mov cx,3
         mov al,0f5h
-sync_emit:
         rep stosb
         ret
 format_gap:
-        mov cx,10
-        mov al,0ffh
-        cmp Byte Ptr fmt_n,0
-        je gap_emit
         mov cx,22
         mov al,4eh
-gap_emit:
         rep stosb
         ret
 
@@ -826,8 +819,14 @@ format_transfer:
             call    physical_dma_transfer
             ret
 
-; Write the appropriate 512-byte first stage and 62 resident sectors.
+; Install and verify the IPL as well as the resident. 2D uses two
+; 256-byte IPL sectors. 2HD uses one 1024-byte sector, zero-padded.
 install_system:
+        mov     Byte Ptr run_mode,1
+        jmp     ipl_runs
+verify_system:
+        mov     Byte Ptr run_mode,2
+ipl_runs:
         mov     al,Byte Ptr target_drive
         mov     Byte Ptr io_drive,al
         call    set_geometry
@@ -839,60 +838,84 @@ install_system:
         mov     si,offset fdipl2d_template
         cmp     Byte Ptr io_channel,0
         je      is_template
-        mov     Word Ptr remaining,4
+        mov     Word Ptr remaining,1
         mov     si,offset fdipl2hd_template
 is_template:
         push    es
         push    ds
         pop     es
-        mov     di,Word Ptr track_ptr
+        mov     di,offset ipl_image
         mov     cx,256
         cld
         rep     movsw
+        xor     ax,ax
+        mov     cx,256
+        rep     stosw
         pop     es
         mov     Word Ptr image_offset,0
 is_single_ipl:
         mov     ax,Word Ptr track_ptr
-        add     ax,Word Ptr image_offset
         mov     Word Ptr dma_ptr,ax
-        mov     ax,256
-        cmp     Byte Ptr io_channel,0
-        je      is_single_size
-        mov     ax,128
-is_single_size:
+        mov     ax,Word Ptr physical_bytes
         mov     Word Ptr dma_length,ax
+        mov     Byte Ptr dma_command,080h
+        mov     Byte Ptr dma_write,0
+        cmp     Byte Ptr run_mode,1
+        jne     is_transfer
+        push    es
+        push    ds
+        pop     es
+        mov     si,offset ipl_image
+        add     si,Word Ptr image_offset
+        mov     di,Word Ptr track_ptr
+        mov     cx,Word Ptr dma_length
+        shr     cx,1
+        cld
+        rep     movsw
+        pop     es
         mov     Byte Ptr dma_command,0a0h
         mov     Byte Ptr dma_write,1
+is_transfer:
         call    physical_dma_transfer
         jc      is_fail
+        cmp     Byte Ptr run_mode,2
+        jne     is_advance
+        push    es
+        push    ds
+        pop     es
+        mov     si,Word Ptr track_ptr
+        mov     di,offset ipl_image
+        add     di,Word Ptr image_offset
+        mov     cx,Word Ptr dma_length
+        cld
+        repe    cmpsb
+        pop     es
+        jne     is_fail
+is_advance:
         mov     ax,Word Ptr dma_length
         add     Word Ptr image_offset,ax
         call    advance_sector
         dec     Word Ptr remaining
-        jnz     is_single_ipl
+        jz      is_done
+        jmp     is_single_ipl
+is_done:
         call    position_resident
-        mov     Byte Ptr run_mode,1
         jmp     resident_runs
 is_fail:
         stc
         ret
 
-verify_system:
-        mov     al,Byte Ptr target_drive
-        mov     Byte Ptr io_drive,al
-        call    set_geometry
-        call    position_resident
-        call    choose_track_buffer
-        mov     Byte Ptr run_mode,2
-        jmp     resident_runs
-
 ; Run mode: 0 save source, 1 install, 2 compare read-back.
-; All resident sectors are 256 bytes. Transfer one sector per command.
+; Transfer one physical sector per command (256 or 1024 bytes).
 resident_runs:
         mov     Word Ptr image_offset,0
         mov     Word Ptr remaining,RES_SECTORS
+        cmp     Byte Ptr io_channel,0
+        je      rr_loop
+        mov     Word Ptr remaining,RES_SECTORS_HD
 rr_loop:
-        mov     Word Ptr dma_length,256
+        mov     ax,Word Ptr physical_bytes
+        mov     Word Ptr dma_length,ax
         mov     ax,Word Ptr track_ptr
         mov     Word Ptr dma_ptr,ax
         mov     Byte Ptr dma_command,080h
@@ -949,6 +972,7 @@ rr_done:
         jne     rr_success
         cmp     Byte Ptr system_image+02500h,0e9h
         jne     rr_fail
+        call    clear_resident_padding
 rr_success:
         clc
         ret
@@ -960,23 +984,8 @@ rr_fail:
 ; private and never crosses a 64-KiB DMA page. Both CPU-family
 ; FDCs use their real hardware I/O ports.
 ;
-; io_write = 0 read, 1 write; io_size = 128 or 256
-; Result CF clear only when the command's status mask is clear
-; and DMA reached terminal count (or the WRITE TRACK residual).
-disk_transfer:
-        mov     Word Ptr dma_ptr,offset sectorbuf
-        mov     ax,Word Ptr io_size
-        mov     Word Ptr dma_length,ax
-        mov     Byte Ptr dma_command,080h
-        cmp     Byte Ptr io_write,0
-        je      dt_read_cmd
-        mov     Byte Ptr dma_command,0a0h
-dt_read_cmd:
-        mov     al,Byte Ptr io_write
-        mov     Byte Ptr dma_write,al
-        call    physical_dma_transfer
-        ret
-
+; dma_length is the physical sector size or the WRITE TRACK stream.
+; Result CF clear only when status and DMA completion are valid.
 physical_dma_transfer:
         push    ax
         push    bx
@@ -1082,9 +1091,6 @@ dt_side:
         mov     al,Byte Ptr io_head
         cmp     dl,034h
         jne     dt_side_ready
-        or      al,Byte Ptr io_cyl
-        jz      dt_side_ready
-        mov     al,Byte Ptr io_head
         or      al,040h
 dt_side_ready:
         out     dx,al
@@ -1137,16 +1143,12 @@ dt_check:
         jnz     dt_ok
         cmp     Byte Ptr dma_command,0f0h
         jne     dt_fail
-        mov     bx,FMT_TRACK2D-(128+16*338-22)-1
+        mov     bx,FMT_TRACK2D-(128+16*(256+FMT_OVERHEAD)-22)-1
         mov     dx,011h
         or      cl,cl
         jz      dt_track_count
         mov     dl,013h
-        mov     bx,FMT_TRACK2HD-(128+26*338-22)-1
-        mov     al,Byte Ptr io_cyl
-        or      al,Byte Ptr io_head
-        jnz     dt_track_count
-        mov     bx,FMT_TRACK2HD-4418-1
+        mov     bx,FMT_TRACK2HD-(128+8*(1024+FMT_OVERHEAD)-22)-1
 dt_track_count:
         xor     al,al
         out     01ch,al
@@ -1945,8 +1947,7 @@ sectors_per_side db     16
 io_cyl          db      0
 io_head         db      0
 io_sector       db      1
-io_write        db      0
-io_size         dw      256
+physical_bytes  dw      256
 image_offset    dw      0
 remaining       dw      0
 run_mode        db      0
@@ -1956,7 +1957,6 @@ dma_command     db      0
 dma_write       db      0
 track_ptr       dw      0
 track_length    dw      0
-fmt_secbytes    dw      256
 fmt_n           db      1
 hdd_lba_lo      dw      0
 hdd_lba_hi      dw      0
@@ -1982,7 +1982,7 @@ msg_warning     db      'WARNING: all target files will be destroyed!',0dh,0ah
                 db      'Continue (Y/N)? $'
 msg_abort       db      0dh,0ah,'Aborted.',0dh,0ah,'$'
 msg_source_error db     'Cannot read current boot disk system resident.',0dh,0ah,'$'
-msg_patch_error db      'Unknown CBIOS INIT; target unchanged.',0dh,0ah,'$'
+msg_patch_error db      'Incompatible CBIOS or INIT; target unchanged.',0dh,0ah,'$'
 msg_cache_error db      'CBIOS cache write-back failed; FORMAT aborted.',0dh,0ah,'$'
 msg_format      db      'Physical WRITE TRACK formatting...',0dh,0ah,'$'
 msg_install     db      'Installing IPL and clean resident image...',0dh,0ah,'$'
@@ -1998,13 +1998,26 @@ msg_hdd_done    db      'HDD logical format complete (nonbootable).',0dh,0ah,'$'
 msg_hdd_system_done db   'Bootable HDD format complete.',0dh,0ah,'$'
 msg_hdd_error   db      'HDD I/O/verification failed; disk may be incomplete.',0dh,0ah,'$'
 
+; DPB pair: SPT, BSH/BLM/EXM, DSM/DRM, AL0/AL1, CKS, OFF.
+floppy_dpb_pair dw      32
+                db      4,15,1
+                dw      151,127
+                db      0c0h,0
+                dw      32,4
+                dw      64
+                db      5,31,1
+                dw      299,127
+                db      080h,0
+                dw      32,4
+
 INCLUDE FDIPL2D.INC
 INCLUDE FDIPL2HD.INC
 INCLUDE HDIPL.INC
 
 ; 512 bytes ensure one 256-byte DMA buffer fits a physical 64-KiB page.
 sectorbuf       rs      512
-system_image    rs      03e00h
+system_image    rs      RES_PADDED
+ipl_image       rs      1024
 ; Two alternative 10,900-byte DMA regions; select one that stays
 ; within a physical 64-KiB DMA page.
 track_area      rs      FMT_MAX+FMT_ALT

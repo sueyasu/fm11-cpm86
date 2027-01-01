@@ -25,7 +25,8 @@ assert len(normalized) == len(set(normalized)), (
 assert "HDD_SECTOR     equ" not in source
 assert "FMT_MULTI" not in source
 assert not re.search(r"mov\s+Byte Ptr dma_command,(?:090h|0b0h)", source, re.I)
-assert "mov     Word Ptr dma_length,256" in source
+assert "mov     ax,Word Ptr physical_bytes" in source
+assert "mov     Word Ptr dma_length,ax" in source
 assert "dec     Word Ptr remaining" in source
 
 assert not re.search(r"\[(?:si|di|bx|bp)\s*\+\s*\d+\]", instructions,re.I)
@@ -105,7 +106,7 @@ assert "call    bios_cache_reset" in reset_exit
 assert reset_exit.index("call    bios_cache_reset") < reset_exit.index("int     BDOSINT")
 failed = source.split("io_failed:", 1)[1].split("cache_reset_failed:", 1)[0]
 assert "jmp     reset_exit" in failed
-# FORMAT /S reads 62 physical resident sectors and may need full-stroke
+# FORMAT /S reads 62 or 16 physical resident sectors and may need full-stroke
 # timed seeks. Reject the former single 0xFFFF-cycle timeout.
 seek_wait = source.split("floppy_idle:", 1)[1].split("; ----- Single physical", 1)[0]
 assert "call    disk_timer_start" in seek_wait
@@ -150,4 +151,29 @@ assert "msg_write_protected" in source and "test    al,0c0h" in source
 init_media = source.split("initialize_media:", 1)[1].split("choose_track_buffer:", 1)[0]
 assert "mov     Byte Ptr io_sector,1" in init_media
 assert source.rstrip("\r\n\x1a").endswith("end")
-print("PASS: FORMAT A:..I:/HDD, nine MDC geometries, DMA2, directory and ASM86 source checks")
+# All sectors MFM: N=1/3 only; the track minimum includes the final
+# CRC token, excludes the trailing 22 gap bytes. CRC generation takes
+# an extra physical byte per F7. Check real revolution budget as well.
+assert "mov     Byte Ptr sectors_per_side,8" in source
+assert "mov     Word Ptr physical_bytes,1024" in source
+assert "mov     Byte Ptr fmt_n,3" in source
+assert "mov     Byte Ptr fmt_n,0" not in source
+assert "mov     bx,FMT_TRACK2HD-(128+8*(1024+FMT_OVERHEAD)-22)-1" in transfer
+assert "or      al,040h" in transfer
+assert "or      al,Byte Ptr io_cyl" not in transfer
+for count, size, budget, revolution in ((16,256,6400,6250),(8,1024,10900,10416)):
+    end = 128+count*(size+82)-22
+    assert end+2*count <= revolution <= budget
+    assert budget-end-1 >= 0
+# /S source, install and verify use actual media sizes and independent
+# padded resident storage. The 2D/HDD resident remains 0x3E00 bytes.
+assert "RES_SECTORS_HD equ     16" in source
+assert "system_image    rs      RES_PADDED" in source
+assert "ipl_image       rs      1024" in source
+assert "call    check_resident_geometry" in source
+assert "mov     Word Ptr remaining,RES_SECTORS_HD" in source
+assert source.count("call    clear_resident_padding") == 2
+assert "mov     Word Ptr remaining,1" in source.split("ipl_runs:",1)[1].split("resident_runs:",1)[0]
+assert "repe    cmpsb" in source.split("ipl_runs:",1)[1].split("resident_runs:",1)[0]
+assert "cmp     al,HDD_DRIVE" in source.split("find_source:",1)[1].split("set_geometry:",1)[0]
+print("PASS: FORMAT A:..I:/HDD, all-MFM 1024-byte 2HD, IPL verification and ASM86 source checks")

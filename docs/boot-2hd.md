@@ -42,11 +42,11 @@ RAW is a uniform payload stream; resident starts at 0x2000 and
 the filesystem at 0x8000. D88 uses N=3 and density=0 throughout.
 The updated `diskdefs` uses 154 side-tracks and boottrk 4.
 Legacy mixed-geometry disks are incompatible; copy files out using
-the old BIOS/diskdefs and rebuild. Until MFM-2, FORMAT is not bundled
-and must not be used.
+the old BIOS/diskdefs and rebuild. The bundled FORMAT supports the new format; do not use older FORMAT binaries.
+FORMAT /S writes and verifies the padded IPL and resident sectors.
 
 Run `make test` without a proprietary CP/M core to verify geometry,
 D88 record headers, CBIOS layout, resident placement, and allocations
-using a synthetic **nonbootable** core. Boot of this revised geometry and real hardware validation remain necessary.
+using a synthetic **nonbootable** core. Boot of this revised geometry has been confirmed by the project maintainer; real hardware validation remains necessary.
 
 Mount the image in the desired physical 2HD FDD (0..3), set `[DIPSW] 2HD_FDD=true` and `boot_drive` to that unit, and disable the other boot media. For example, unit 2 starts CP/M-86 on G:.

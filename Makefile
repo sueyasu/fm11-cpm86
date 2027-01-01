@@ -12,8 +12,7 @@ CPM86_CORE ?= external/system/cpm86_core.bin
 # README.md is host-only documentation; CP/M 8.3 names are validated by
 # both image builders before a disk image is written.
 EXTERNAL_FILES := $(filter-out external/commands/README.md external/commands/FORMAT.CMD external/commands/format.cmd,$(sort $(wildcard external/commands/*)))
-IMAGE_FILES := $(EXTERNAL_FILES)
-# MFM-1: legacy FORMAT is not safe on the revised floppy layouts; MFM-2 restores it.
+IMAGE_FILES := $(EXTERNAL_FILES) $(BUILD)/FORMAT.CMD
 
 .PHONY: all check-tools check-core bios rom diag cbios-diag boot boot-d88 boot-2d boot-2hd boot-hdd hddipl-inc format-inc format-cmd selftest check test clean
 all: bios rom check
@@ -75,7 +74,6 @@ $(BUILD)/FORMAT.CMD: command/FORMAT.A86 command/a86cmd.py $(IPL_INC_DIR)/FDIPL2D
 	$(PYTHON) command/a86cmd.py --nasm $(NASM) --include-dir $(IPL_INC_DIR) $< $@
 
 format-cmd: $(BUILD)/FORMAT.CMD
-	@echo "WARNING: legacy FORMAT.CMD is for build checks only until MFM-2; do not run it."
 
 $(BUILD)/fm11_cpm86_2d_stage.img: $(BUILD)/cbios.bin tests/build_boot_2d.py $(CPM86_CORE) $(IMAGE_FILES) | $(BUILD)
 	$(PYTHON) tests/build_boot_2d.py --core $(CPM86_CORE) --cbios $(BUILD)/cbios.bin \
