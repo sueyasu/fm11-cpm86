@@ -63,7 +63,7 @@ def check(ipl_path, bios_path):
 
         entries = []
         blocks_used = set()
-        for entry_number in range(64):
+        for entry_number in range(128):
             start = RESERVED_BYTES + entry_number * 32
             entry = disk[start:start + 32]
             if entry[0] == 0xE5:
@@ -76,7 +76,7 @@ def check(ipl_path, bios_path):
             assert 0 <= rc <= 128
             allocation = [n for n in entry[16:32] if n]
             for block in allocation:
-                assert 1 <= block < TOTAL_BLOCKS
+                assert 2 <= block < TOTAL_BLOCKS
                 assert block not in blocks_used
                 blocks_used.add(block)
             entries.append((name, extent, rc, allocation))
@@ -128,10 +128,11 @@ def check(ipl_path, bios_path):
             raise AssertionError("full disk accepted")
 
         many = []
-        for i in range(65):
+        for i in range(129):
             p = root / f"F{i:03d}.CMD"
             p.write_bytes(b"")
             many.append(p)
+        assert build_image(core, bios, many[:128])[RESERVED_BYTES+127*32] == 0
         try:
             build_image(core, bios, many)
         except ValueError as exc:

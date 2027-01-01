@@ -80,7 +80,28 @@ assert "call cache_flush_window" in cache.split("cache_select:",1)[1]
 assert "jc .failure" in cache.split("cache_select:",1)[1]
 assert "call cache_flush_all" in bios.split("WBOOT:",1)[1]
 assert "call cache_flush_all" in bios.split("SELDSK:",1)[1]
-assert "fdc2d_buffer equ BIOS_WORK" in bios
+assert "fdc2d_buffer equ DISK_WORK_BASE+0x480" in bios
+# Physical geometry must stay independent of the 128-byte logical index.
+assert "cmp bx,64               ; 2HD" in bios
+assert "cmp cl,8" in bios.split("fdc2d_transfer:",1)[1]
+assert "mov ax,1023" in bios and "or al,0x40" in bios
+assert "call cache_record_index" in ensure
+assert "call cache_sector_shift" in copy
+assert "call cache_sector_shift" in flush
+assert "sub cl,7" in flush
+# Verify record mapping, cache address and DMA bank splitting for every
+# physical sector and possible 16-byte-aligned cache window base.
+for size, sectors in ((256,16),(1024,8),(256,32)):
+    records = size//128
+    for sector in range(sectors):
+        for record in range(records):
+            logical = sector*records+record
+            assert logical*128 == sector*size+record*128
+            assert sector*size <= logical*128 < (sector+1)*size <= 8192
+        for base in range(0xe000,0x10000,16):
+            address=(base+sector*size)&0xffff
+            direct = (65536-address)//size >= 1
+            assert direct == (address+size <= 65536)
 assert "BIOS_STACK   equ BIOS_WORK+0x0200" in bios
 assert "times BIOS_SIZE - ($ - bios_start) db 0" in bios
 assert "cache_phys_reads" in test

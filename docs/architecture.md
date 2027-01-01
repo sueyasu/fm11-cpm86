@@ -64,26 +64,26 @@ testing on real hardware.
 
 `GETSEGT` still returns a pointer in BX to the existing one-entry
 Memory Region Table (MRT). After RAM detection, `init_disk_work`
-reserves and clears 1 KiB at physical 08000h–083FFh (0400:4000–43FF).
-The shared directory buffer (128 bytes), eight CSVs (128 bytes total)
-and nine ALVs (718 bytes total) occupy 974 bytes of this RAM-only
-area. Their DPH pointers remain near offsets in the resident segment;
-the DPH/DPB layout, per-drive ownership and HDD capacity are unchanged.
+reserves and clears 2176 bytes at physical 08000h–0887Fh (0400:4000–487F).
+The shared directory buffer (128 bytes), eight CSVs (256 bytes total)
+and nine ALVs (746 bytes total) occupy 1130 bytes of this RAM-only
+area; 1024 bytes at 0400:4480 hold the DMA bounce buffer. Their DPH pointers remain near offsets in the resident segment;
+the per-drive ownership and HDD capacity are unchanged.
 No workspace bytes are stored in the CBIOS image. INIT advances the MRT
-start to 0840h and subtracts the reservation from its length, then
+start to 0888h and subtracts the reservation from its length, then
 `cache_init` reserves the two existing 8 KiB windows at the top.
 Warm boot never clears or reallocates this workspace.
 
 | Installed RAM | TPA region segment | Length (paragraphs) | TPA size |
 | --- | --- | --- | --- |
-| 128 KiB | 0840h | 13C0h | 79 KiB |
-| 256 KiB | 0840h | 33C0h | 207 KiB |
-| 384 KiB | 0840h | 53C0h | 335 KiB |
-| 512 KiB | 0840h | 73C0h | 463 KiB |
-| 640 KiB | 0840h | 93C0h | 591 KiB |
-| 768 KiB | 0840h | B3C0h | 719 KiB |
-| 896 KiB | 0840h | D3C0h | 847 KiB |
-| 1024 KiB | 0840h | F2C0h | 971 KiB |
+| 128 KiB | 0888h | 1378h | 77 KiB |
+| 256 KiB | 0888h | 3378h | 205 KiB |
+| 384 KiB | 0888h | 5378h | 333 KiB |
+| 512 KiB | 0888h | 7378h | 461 KiB |
+| 640 KiB | 0888h | 9378h | 589 KiB |
+| 768 KiB | 0888h | B378h | 717 KiB |
+| 896 KiB | 0888h | D378h | 845 KiB |
+| 1024 KiB | 0888h | F278h | 969 KiB |
 
 At 1024 KiB, the upper physical FF000h-FFFFFh is overlaid by the
 8088 reset ROM.  Thus the usable RAM (before cache reservation) stops at segment FF00h
@@ -137,8 +137,7 @@ routes `FC80h-FCFFh` to `MainBoard::displaySubsystem` and
 - Mini FDC: FD18h–FD1Fh (2D media). Standard FDC: FD30h–FD37h (2HD).
 - 8088 card: 8237 DMA at ports 10h–23h; 8259 PIC at 00h/01h.
 - 2D: 40 cylinders, 2 heads, 16 sectors per side, 256 bytes/sector.
-- 2HD: 77 cylinders, 2 heads, 26 sectors per side, 256 bytes/sector.
-  The special boot track has different sector sizes; IPL must account for it.
+- 2HD: 77 cylinders, 2 heads, 8 sectors per side, 1024 bytes/sector, all MFM.
 - CP/M physical sectors need 128-byte logical record deblocking.
 
 The disk BIOS now provides DPH/DPB records for eight independent units:
@@ -147,32 +146,31 @@ units 0..3. The logical drive mapping is independent of the boot source. The 2D 
 
 - 32 CP/M records (128 bytes each) per logical side-track.
 - 2 KiB allocation blocks; 152 data blocks numbered 0..151.
-- 64 directory entries (one reserved allocation block).
+- 128 directory entries (two reserved allocation blocks).
 - Four reserved side-tracks at the start (two cylinders, 16 KiB) to hold
   the 0x3E00-byte resident image.
-- Per-drive CSV (16 bytes) and ALV (20 bytes), plus a shared 128-byte DIRBUF.
+- Per-drive CSV (32 bytes) and ALV (20 bytes), plus a shared 128-byte DIRBUF.
 
 These parameters match the experimental raw 2D IPL image builder:
 62 consecutive 256-byte sectors are placed at the beginning of the disk,
-and the 64-entry empty CP/M directory starts after four reserved side-tracks.
+and the 128-entry empty CP/M directory starts after four reserved side-tracks.
 The 128-byte READ/WRITE and read-modify-write paths have passed dedicated
 emulator diagnostics. File-level operation has also been exercised in the emulator.
 
 The 2D physical-sector transport is present in `src/cbios.asm`
 as `fdc2d_read` and `fdc2d_write`, sharing `fdc2d_transfer` with the
-2HD standard-FDC path.  Both use the Mini FDC registers
+2HD standard-FDC path.  The 2D path uses the Mini FDC registers
 FD18h/FD19h/FD1Ah/FD1Ch/FD1Dh and 8237 channel 0 (10h/11h/18h/1Ah/
-1Bh/1Ch/20h).  The transfer is exactly 256 bytes into or out of the
+1Bh/1Ch/20h).  The 2D transfer is exactly 256 bytes into or out of the
 BIOS-local `fdc2d_buffer`.  Entry registers are AL=drive, CH=cylinder,
 DH=head, CL=physical-sector (1-based); CF reports success/failure.
 The implementation checks DMA terminal count and FDC completion status,
-and masks CH0 on return. DMA CH0 is owned exclusively during the call.
+and masks the selected DMA channel on return.
 
 **Logical I/O and track write-back cache:** CP/M-86 `READ`/`WRITE`
-use 128-byte records (2D: 32 per logical side-track; 2HD: 52;
-HDD: 64). The physical sector is `record / 2` and the half-sector
-offset is `(record & 1) * 128`. Single-sector fills and
-read/modify/write go through the resident 256-byte `fdc2d_buffer`
+use 128-byte records (2D: 32 per logical side-track; 2HD: 64;
+HDD: 64). The physical sector is `record / 2` (2D/HDD) or `record / 8` (2HD); the in-sector offset is the corresponding remainder times 128. Single-sector fills and
+read/modify/write go through the 1024-byte `fdc2d_buffer`
 bounce buffer; dirty write-back runs and HDD transfers DMA directly
 between the cache window and the controller.
 
@@ -182,13 +180,13 @@ and track. Per-window **32-bit valid and dirty bitmaps** track physical
 sectors individually; only accessed sectors are loaded, and only dirty
 sectors are written on flush. The windows are allocated at the top of
 the detected RAM and removed from the MRT TPA during `INIT`.
-Including the 1 KiB low disk workspace, 128 KiB RAM has **79 KiB TPA**,
-and 1 MiB (with the 4 KiB ROM overlay) has **971 KiB TPA**.
+Including the 2176-byte low disk workspace, 128 KiB RAM has **77 KiB TPA**,
+and 1 MiB (with the 4 KiB ROM overlay) has **969 KiB TPA**.
 Two windows let PIP alternate between source and destination tracks
 without replacing either window.
 
 **Write-back / consistency policy:** Every logical WRITE updates its
-128-byte half inside the resident track window and marks that physical
+128-byte record inside the resident track window and marks that physical
 sector dirty; a normal WRITE does not immediately access the disk.
 Dirty sectors are written when a window is evicted, on `WBOOT`, on
 first-login `SELDSK` (after which windows are invalidated), and on
@@ -199,10 +197,10 @@ success. This ordering avoids persisting a new directory entry before
 its data blocks. Failed physical writes retain the dirty bitmap, prevent
 unsafe eviction, and return an I/O error. WBOOT reports a failed flush on the active console and halts rather than discarding dirty data. The special
 WRITE type `CL=2` (first record of unallocated block) still reads the
-256-byte physical sector before modifying it, so its other half
+physical sector before modifying it, so its other records
 remains intact.
 
-Both cache directions share a 256-byte sector-copy routine and the
+Both cache directions share a geometry-aware sector-copy routine and the
 physical READ/WRITE wrapper shares CHS conversion and register preservation.
 A cache miss reuses its bitmap index and marks a sector valid only after
 successful hardware READ and copy. During a window flush the caller's
@@ -264,11 +262,11 @@ Logical HOME/SETTRK remain deferred; positioning occurs at physical I/O,
 including cache write-back to a drive other than the current BDOS drive.
 
 **2HD implementation:** Standard-FDC drives 0..3 use DMA channel 1,
-FD30h..FD35h, 26 physical sectors per side-track and 52 CP/M records.
-The 2HD DPB uses 4-KiB blocks (DSM=242, EXM=3), four reserved
+FD30h..FD35h, 8 physical sectors per side-track and 64 CP/M records.
+The 2HD DPB uses 4-KiB blocks (DSM=299, EXM=1), four reserved
 side-tracks and separate CSV/ALV for E:..H:.
-The 2HD boot image has 26x128-byte FM records on C0/H0, a 512-byte
-IPL, and 62x256-byte resident sectors from C0/H1 onward. The 2HD
+The 2HD boot image uses all-MFM 1024-byte sectors, a 512-byte
+IPL in C0/H0/S1, and 16 resident sectors from C0/H1 onward. The 2HD
 CBIOS variant starts the CCP on E: rather than A:. Physical sector
 I/O shares the 2D transport, bounce buffer and read/modify/write
 paths; only the controller, DMA channel and geometry differ.

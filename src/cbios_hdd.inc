@@ -150,7 +150,7 @@ hdd_write:
     mov byte [hdd_rw],1
 
 ; AL, BX, CX, DX, SI, DI and BP preserved. DS=CS on entry.
-; The sector bounce buffer is fdc2d_buffer (256 bytes), DMA-safe at
+; The sector bounce buffer is fdc2d_buffer (first 256 bytes of the 1024-byte buffer), DMA-safe at
 ; the resident 0400h segment. CF indicates success/failure.
 hdd_transfer:
     push ax

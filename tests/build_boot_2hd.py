@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """Create a native FM-11 2HD CP/M-86 system disk and bootable D88.
 
-Boot C0/H0: 26 sectors x 128 bytes, FM; IPL in sectors 1..4.
-Other tracks: 26 sectors x 256 bytes, MFM.
-Resident (0x3E00 bytes): C0/H1/S1 onward, 62 x 256 bytes.
+All tracks: 8 sectors x 1024 bytes, MFM; IPL in C0/H0/S1.
+Resident (0x3E00 bytes): C0/H1/S1 onward, 16 sectors including padding.
 CP/M filesystem: C2/H0 onward (OFF=4), 4 KiB allocation blocks.
 The accompanying .raw concatenates actual sector payloads without padding.
 """
@@ -15,10 +14,10 @@ from build_boot_2d import cpm_name
 
 CYLINDERS = 77
 HEADS = 2
-SECTORS = 26
-SECTOR_BYTES = 256
+SECTORS = 8
+SECTOR_BYTES = 1024
 SIDE_BYTES = SECTORS * SECTOR_BYTES
-BOOT_SECTOR_BYTES = 128
+BOOT_SECTOR_BYTES = SECTOR_BYTES
 BOOT_SIDE_BYTES = SECTORS * BOOT_SECTOR_BYTES
 RAW_BYTES = BOOT_SIDE_BYTES + (CYLINDERS * HEADS - 1) * SIDE_BYTES
 RESERVED_SIDES = 4
@@ -29,9 +28,9 @@ BIOS_BYTES = 0x1900
 IPL_BYTES = 512
 BLOCK_BYTES = 4096
 BLOCKS = (RAW_BYTES - RESERVED_BYTES) // BLOCK_BYTES
-DIRECTORY_ENTRIES = 64
+DIRECTORY_ENTRIES = 128
 RECORD_BYTES = 128
-RECORDS_PER_ENTRY = 16 * BLOCK_BYTES // RECORD_BYTES
+RECORDS_PER_ENTRY = 8 * BLOCK_BYTES // RECORD_BYTES
 ERASED = 0xe5
 HEADER_BYTES = 0x2b0
 
@@ -42,14 +41,15 @@ def build_raw(core: bytes, bios: bytes, ipl: bytes, files) -> bytes:
     if bios[0] != 0xe9:
         raise ValueError("CBIOS first vector is not a near JMP")
     if len(ipl) != IPL_BYTES:
-        raise ValueError("2HD IPL must be exactly four 128-byte sectors (512 bytes)")
-    if BLOCKS != 243 or RESIDENT_BYTES > (RESERVED_SIDES-1) * SIDE_BYTES:
+        raise ValueError("2HD IPL must be exactly 512 bytes")
+    if BLOCKS != 300 or RESIDENT_BYTES > (RESERVED_SIDES-1) * SIDE_BYTES:
         raise AssertionError("2HD disk layout and reserved system area disagree")
 
     raw = bytearray([ERASED]) * RAW_BYTES
-    # The first physical side is FM, 26 x 128 bytes in both outputs.
-    raw[:IPL_BYTES] = ipl
+    # Pad the first sector and final resident sector to full DMA lengths.
+    raw[:BOOT_SECTOR_BYTES] = ipl.ljust(BOOT_SECTOR_BYTES, b"\0")
     raw[BOOT_SIDE_BYTES:BOOT_SIDE_BYTES+RESIDENT_BYTES] = core + bios
+    raw[BOOT_SIDE_BYTES+RESIDENT_BYTES:BOOT_SIDE_BYTES+2*SIDE_BYTES] = bytes(2*SIDE_BYTES-RESIDENT_BYTES)
     directory = bytearray([ERASED]) * (DIRECTORY_ENTRIES*32)
     used_names = set()
     free_block = 1                # directory takes allocation block zero
@@ -85,7 +85,7 @@ def build_raw(core: bytes, bios: bytes, ipl: bytes, files) -> bytes:
             entry[15] = records - subextent*128
             for i in range(need):
                 block = free_block+i
-                entry[16+i] = block          # DSM=242 -> 8-bit block numbers
+                struct.pack_into("<H", entry, 16+2*i, block)  # DSM=299
                 data = payload[src:src+BLOCK_BYTES]
                 dest = RESERVED_BYTES + block*BLOCK_BYTES
                 raw[dest:dest+len(data)] = data
@@ -94,7 +94,7 @@ def build_raw(core: bytes, bios: bytes, ipl: bytes, files) -> bytes:
             dir_index += 1
             free_block += need
             remaining -= records
-            extent += 4                     # EXM=3: four 128-record extents
+            extent += 2                     # EXM=1: two 128-record extents
     raw[RESERVED_BYTES:RESERVED_BYTES+len(directory)] = directory
     return bytes(raw)
 
@@ -112,9 +112,9 @@ def make_d88(raw: bytes, label: str) -> bytes:
     for side_track in range(CYLINDERS*HEADS):
         struct.pack_into("<I", out, 0x20+4*side_track, len(out))
         cyl, head = divmod(side_track, 2)
-        length = 128 if side_track == 0 else 256
-        n = 0 if length == 128 else 1
-        density = 0x40 if side_track == 0 else 0x00
+        length = SECTOR_BYTES
+        n = 3
+        density = 0x00
         for index in range(SECTORS):
             sector = index+1
             out += struct.pack("<BBBBHBBB5sH", cyl, head, sector, n,
@@ -143,7 +143,7 @@ def main():
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(contents)
     print(f"{args.output}: 2HD D88 {len(d88)} bytes; raw={len(raw)} bytes")
-    print("2HD boot drive is E:, C0/H0 is FM 128-byte IPL; C0/H1.. system")
+    print("2HD boot drive is E:, all sectors MFM 1024 bytes; C0/H1.. system")
 
 
 if __name__ == "__main__":

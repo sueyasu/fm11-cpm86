@@ -1,11 +1,11 @@
 ; FM-11 CP/M-86 track cache: two 8 KiB windows in reserved upper RAM.
-; Each window stores one physical side/head-track (up to 32 x 256).
+; Each window stores one physical side/head-track (up to 32 x 256 or 8 x 1024).
 ; Lazy sector fill; valid/dirty 32-bit masks per window; write-back.
 ; DS=CS on entry; fdc2d_buffer is the bounce buffer, and cache write-back
 ; may use direct DMA when the physical run fits within a DMA bank.
 ;
 ; The two windows are removed from the TOP of the MRT TPA during INIT,
-; leaving >=79 KiB TPA on a 128 KiB machine. Only the resident
+; leaving >=77 KiB TPA on a 128 KiB machine. Only the resident
 ; metadata is in the fixed 1900h BIOS image.
 cache_init:
     mov ax,[mrt_tpa_len]
@@ -132,7 +132,7 @@ cache_select:
     ret
 
 ; Ensure current physical sector is resident. A miss loads ONLY that
-; 256-byte sector; neither the rest of the track nor dirty data is lost.
+; physical sector; neither the rest of the track nor dirty data is lost.
 ; All caller registers except flags preserved.
 cache_ensure:
     push ax
@@ -143,8 +143,7 @@ cache_ensure:
     push di
     call cache_select
     jc .done
-    mov bx,[cur_sector]
-    shr bx,1
+    call cache_record_index
     call cache_bit
     test [cache_valid+di],ax
     jnz .hit
@@ -181,13 +180,17 @@ cache_copy_sector:
     push ds
     push es
     pushf
+    call cache_sector_shift
     mov di,si
     shl di,1
     mov ax,[cache_segments+di]
     mov ds,ax
     mov si,bx
-    mov cl,8
     shl si,cl
+    mov ax,1
+    dec cl
+    shl ax,cl
+    mov cx,ax
     mov di,fdc2d_buffer
     push cs
     pop es
@@ -200,7 +203,6 @@ cache_copy_sector:
     pop es
     xchg si,di
 .copy:
-    mov cx,128
     cld
     rep movsw
     pop es
@@ -220,8 +222,7 @@ cache_mark_dirty:
     push si
     push di
     mov si,[cache_slot]
-    mov bx,[cur_sector]
-    shr bx,1
+    call cache_record_index
     call cache_bit
     or [cache_dirty+di],ax
     pop di
@@ -263,7 +264,9 @@ cache_flush_window:
     test [cache_dirty+di],ax
     jz .next
     mov ax,bx
-    shl ax,1
+    call cache_sector_shift
+    sub cl,7
+    shl ax,cl
     mov [cur_sector],ax
     call cache_disk_run
     jc .fail
@@ -333,12 +336,12 @@ cache_disk_run:
     push ax
     push bx
     mov di,bx
-    mov cl,8
+    call cache_sector_shift
     shl di,cl
     call dma_linear         ; DX:AX = physical address (DX dead here)
     neg ax
     jz .bank_ok
-    mov cl,8
+    call cache_sector_shift
     shr ax,cl
     cmp ax,bp
     jae .bank_ok
@@ -358,15 +361,9 @@ cache_disk_run:
     pop bx
     ret
 .floppy:
-    ; Keep the single-sector path for the mixed-size boot side-track.
-    cmp byte [cur_disk],4
-    jb .direct
-    cmp word [cur_track],0
-    je .bounce
-.direct:
     push bx
     push si
-    mov cl,8
+    call cache_sector_shift
     shl bx,cl
     mov di,bx
     call dma_linear
@@ -422,7 +419,7 @@ cache_phys_reads dw 0
 cache_phys_writes dw 0
 %endif
 
-; Common 256-byte physical transport. Preserve all caller registers;
+; Common physical sector transport (256/1024 bytes). Preserve all caller registers;
 ; return CF from the actual hardware call. AH selects the read/write direction.
 sector_physical_read:
     push ax
@@ -476,8 +473,31 @@ sector_floppy_chs:
     mov dh,dl
     shr bx,1
     mov ch,bl
-    mov bx,[cur_sector]
+    call cache_record_index
     mov cl,bl
-    shr cl,1
     inc cl
+    ret
+
+; Return physical sector index from the 128-byte record index.
+cache_record_index:
+    mov bx,[cur_sector]
+    shr bx,1
+    cmp byte [cur_disk],4
+    jb .done
+    cmp byte [cur_disk],8
+    jae .done
+    shr bx,1
+    shr bx,1
+.done:
+    ret
+
+; CL = log2(physical sector bytes); DS must address BIOS.
+cache_sector_shift:
+    mov cl,8
+    cmp byte [cur_disk],4
+    jb .done
+    cmp byte [cur_disk],8
+    jae .done
+    mov cl,10
+.done:
     ret

@@ -44,7 +44,7 @@
 %%good:
 %endmacro
 
-ST_SEG    equ 0x0840         ; expected post-reservation TPA
+ST_SEG    equ 0x0888         ; expected post-reservation TPA
 ST_READ   equ 0x0100
 ST_SAVE   equ 0x0200
 ST_WRITE  equ 0x0300
@@ -123,9 +123,9 @@ selftest_entry:
     ST_DPH_EQ 8, byte [dpb_2d+3], 15
     ST_DPH_EQ 9, byte [dpb_2d+4], 1
     ST_DPH_EQ 10, word [dpb_2d+5], 151
-    ST_DPH_EQ 11, word [dpb_2d+7], 63
-    ST_DPH_EQ 12, byte [dpb_2d+9], 0x80
-    ST_DPH_EQ 13, word [dpb_2d+11], 16
+    ST_DPH_EQ 11, word [dpb_2d+7], 127
+    ST_DPH_EQ 12, byte [dpb_2d+9], 0xc0
+    ST_DPH_EQ 13, word [dpb_2d+11], 32
     ST_DPH_EQ 14, word [dpb_2d+13], 4
     mov si,st_dph_ok
     call serial_puts

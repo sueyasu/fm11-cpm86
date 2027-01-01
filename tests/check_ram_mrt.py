@@ -129,15 +129,15 @@ for kib in range(128, 1025, 8):
         )
         # cache_init reduces the published MRT length by 0400h
         # paragraphs, then places two independent 8 KiB windows above it.
-        workspace_paras = 0x0400 // 16
+        workspace_paras = 0x0880 // 16
         new_start = start + workspace_paras
         final_length = length - workspace_paras - 0x0400
-        assert new_start == 0x0840
-        assert new_start * 16 == 0x08400
+        assert new_start == 0x0888
+        assert new_start * 16 == 0x08880
         first_window = (new_start + final_length) * 16
         second_window = first_window + 8192
-        assert final_length // 64 == kib - 49 - (4 if kib == 1024 else 0)
-        assert final_length >= 0x13c0  # 79 KiB TPA on 128 KiB FM-11
+        assert final_length // 64 == kib - 51 - (4 if kib == 1024 else 0)
+        assert final_length >= 0x1378  # 77 KiB TPA on 128 KiB FM-11
         assert first_window == min(kib*1024, ROM_START) - 16384
         assert second_window + 8192 == min(kib*1024, ROM_START)
 
@@ -145,5 +145,5 @@ if len(sys.argv) > 1:
     data = Path(sys.argv[1]).read_bytes()
     assert len(data) == 0x1900, f"unexpected CBIOS size {len(data):#x}"
     assert bytes.fromhex("01 00 08 00 78") in data, "missing initial MRT entry"
-print("PASS: 113 RAM capacities, no probe corruption, 1 KiB disk workspace below and 16 KiB cache above MRT TPA")
+print("PASS: 113 RAM capacities, no probe corruption, 2176-byte disk workspace below and 16 KiB cache above MRT TPA")
 

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Build a raw FM-11 2D CP/M-86 disk with external .CMD files.
 
-DPB: SPT=32, BSH=4, BLM=15, EXM=1, DSM=151, DRM=63,
-AL0=0x80, OFF=4. DSM < 256 means sixteen 8-bit allocation entries
+DPB: SPT=32, BSH=4, BLM=15, EXM=1, DSM=151, DRM=127,
+AL0=0xc0, OFF=4. DSM < 256 means sixteen 8-bit allocation entries
 per directory entry; each directory entry covers up to 256 records.
 """
 import argparse
@@ -23,8 +23,8 @@ RESERVED_BYTES = SIDE_SIZE * RESERVED_TRACKS
 DISK_SIZE = CYLINDERS * SIDES * SIDE_SIZE
 BLOCK_SIZE = 2048
 TOTAL_BLOCKS = (DISK_SIZE - RESERVED_BYTES) // BLOCK_SIZE
-FIRST_FILE_BLOCK = 1                  # AL0 = 0x80, block 0 holds directory
-DIRECTORY_ENTRIES = 64
+FIRST_FILE_BLOCK = 2                  # AL0 = 0xc0, blocks 0 and 1 hold directory
+DIRECTORY_ENTRIES = 128
 DIRECTORY_BYTES = DIRECTORY_ENTRIES * 32
 ALLOCATIONS_PER_ENTRY = 16            # DSM < 256: single-byte block numbers
 RECORDS_PER_ENTRY = ALLOCATIONS_PER_ENTRY * (BLOCK_SIZE // RECORD_SIZE)

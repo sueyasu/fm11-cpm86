@@ -1,5 +1,5 @@
 ; FM-11 8088 2HD disk IPL, boot ROM entry 07C0:0000.
-; Fits four 128-byte FM boot sectors on C0/H0. The first action is relocation
+; Fits in the first 1024-byte MFM sector on C0/H0. The first action is relocation
 ; from physical 07C00h to 01000h, because the 0x3E00-byte resident
 ; image loaded at 04000h..07DFFh would overwrite the running IPL.
 ; Normal boot is silent until CBIOS startup; errors halt.
@@ -85,18 +85,18 @@ boot:
     mov [cs:boot_unit],al
     mov bx,0x4000             ; 8237 CH1 physical DMA destination
     xor bp,bp                 ; cylinder
-    mov di,1                  ; C0/H1: first 256-byte resident sector
-    mov si,1                  ; C0/H0 contains 128-byte FM IPL sectors
+    mov di,1                  ; C0/H1: first 1024-byte resident sector
+    mov si,1                  ; C0/H0 contains the IPL
 .loop:
-    mov ax,256
+    mov ax,1024
     mov [cs:transfer_bytes],ax
     call read_run
     jc halt
     add bx,[cs:transfer_bytes]
-    cmp bx,0x7E00
+    cmp bx,0x8000
     je loaded
     inc si
-    cmp si,27
+    cmp si,9
     jb .loop
     mov si,1
     inc di
@@ -198,7 +198,7 @@ read_run:
     popf
     ret
 
-; The boot ROM loads four 128-byte FM sectors as a 512-byte first-stage image.
+; The boot ROM loads the first MFM sectors; only the first 512 bytes are relocated.
 position_head:
     ; Keep the ROM-selected physical unit for every read/seek.
     mov dx,FDC_SIDE+1

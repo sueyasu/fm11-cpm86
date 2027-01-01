@@ -31,10 +31,10 @@ BIOS_SIZE    equ 0x1900
 BIOS_WORK    equ 0x3E00
 BIOS_STACK   equ BIOS_WORK+0x0200 ; 0400h:4000h ends below disk workspace
 DISK_WORK_BASE equ BIOS_STACK    ; 0400h:4000h = physical 08000h
-DISK_WORK_SIZE equ 0x0400       ; 1 KiB, reserved during INIT
+DISK_WORK_SIZE equ 0x0880       ; disk tables and 1 KiB DMA buffer
 DISK_WORK_PARAS equ DISK_WORK_SIZE/16
 TPA_START_SEG equ 0x0800+DISK_WORK_PARAS
-; 3E00..3EFF DMA scratch; 3F00..3F22 IRQ FIFO/state;
+; 3E00..3EFF reserved scratch; 3F00..3F22 IRQ FIFO/state;
 ; 3F23..3FFF available for the cold-start stack (221 bytes).
 BDOS_INT     equ 0x00E0
 BDOS_OFFSET  equ 0x0B06
@@ -559,7 +559,7 @@ rw_2d:
     je .hdd_sector
     cmp byte [cur_disk],4
     jb .check_2d_sector
-    cmp bx,52               ; 2HD: 26 * 2 logical records
+    cmp bx,64               ; 2HD: 8 * 8 logical records
     jmp .sector_checked
 .check_2d_sector:
     cmp bx,32               ; 2D: 16 * 2 logical records
@@ -617,7 +617,7 @@ rw_2d:
     jmp .success
 
 .write_record:
-    ; WRITE: caller DMA -> selected half of the 8 KiB track buffer.
+    ; WRITE: caller DMA -> selected record of the 8 KiB track buffer.
     mov es,ax
     mov di,bx
     mov si,[dma_off]
@@ -768,9 +768,9 @@ dma_seg dw 0
 ;   CL = physical sector number. 2D uses CH0/FD18, 2HD CH1/FD30.
 ;   Fixed DMA buffer = CS:fdc2d_buffer; AH is mode scratch, all other
 ;   general registers are preserved.
-; Return CF=0 for one complete 256-byte transfer, CF=1 on error.
+; Return CF=0 for one complete physical sector transfer, CF=1 on error.
 ;
-; These are physical 256-byte transfers used by the CP/M-86
+; These are physical 256-byte (2D) or 1024-byte (2HD) transfers used by the CP/M-86
 ; READ/WRITE entries above. Only the selected DMA channel is programmed.
 ; ----------------------------------------------------------------------
 fdc2d_read:
@@ -808,7 +808,7 @@ fdc2d_transfer:
     inc bh                   ; CH0 mode 44/48 -> CH1 45/49
     cmp ch,77
     jae .invalid
-    cmp cl,26
+    cmp cl,8
     ja .invalid
     jmp .validated
 .validate_2d:
@@ -833,26 +833,29 @@ fdc2d_transfer:
     cmp byte [fdc_direct],0
     jne .cache_dma
     ; Convert the real-mode CS:offset into an 8237 bank:offset address.
-    ; 256-byte transfer must not cross a 64 KiB DMA page boundary.
+    ; Even the largest sector must not cross a 64 KiB DMA page boundary.
     mov ax,cs
     mov di,fdc2d_buffer
     call dma_linear
-    cmp ax,0xff00
+    cmp ax,0xfc00
     jbe .dma_ok
     stc
     ret
 .dma_ok:
     mov si,ax                ; 16-bit DMA address
     mov di,dx                ; DMA bank (bits 16..19)
-    mov ax,255
     jmp short .dma_count_ready
 .cache_dma:
     mov si,[fdc_direct_addr]
     xor ax,ax
     mov al,[fdc_direct_bank]
     mov di,ax
-    mov ax,255              ; one 256-byte physical sector
 .dma_count_ready:
+    mov ax,255
+    test bh,1
+    jz .program
+    mov ax,1023
+.program:
     call dma_program
 
     mov dx,0xfd1a           ; sector register; track set by fdc_seek
@@ -868,8 +871,6 @@ fdc2d_transfer:
     test bh,1                ; 8237 mode bit 0 = standard FDC channel
     jz .side_ready
     mov dl,0x34
-    or ah,ch                 ; C0/H0 is FM; all other tracks MFM
-    jz .side_ready
     or al,0x40
 .side_ready:
     out dx,al                ; drive already selected by fdc_seek
@@ -1230,7 +1231,7 @@ fdc_direct_bank db 0
 disk_attempts db 0
 fdc_cylinder: times 8 db 0xff ; A:..H: unknown until RESTORE
 ; The bounce buffer is scratch RAM, not initialized resident data.
-fdc2d_buffer equ BIOS_WORK
+fdc2d_buffer equ DISK_WORK_BASE+0x480
 
 ; Eight physical drives: A:..D: 2D/CH0, E:..H: 2HD/CH1.
 ; Every DPH has private CSV/ALV, using a shared 128-byte directory buffer.
@@ -1274,22 +1275,22 @@ dpb_2d:
     dw 32                 ; SPT: 128-byte records per side-track
     db 4,15,1             ; BSH, BLM, EXM (DSM < 256, 2 KiB blocks)
     dw 151                ; DSM: blocks 0..151
-    dw 63                 ; DRM: 64 directory entries
-    db 0x80,0             ; AL0/AL1: one directory block reserved
-    dw 16                 ; CKS: (DRM+1)/4
+    dw 127                ; DRM: 128 directory entries
+    db 0xc0,0             ; AL0/AL1: two directory blocks reserved
+    dw 32                 ; CKS: (DRM+1)/4
     dw 4                  ; OFF: four reserved side-tracks (2 cylinders)
 
-; 2HD: 77 cylinders x 2 heads x 26 x 256-byte sectors.
+; 2HD: 77 cylinders x 2 heads x 8 x 1024-byte MFM sectors.
 ; Four side-tracks (two cylinders) reserved for IPL and resident image.
-; 150 remaining side-tracks = 998400 bytes -> 243 full 4 KiB blocks.
-; DSM=242 keeps 8-bit allocation entries (16 pointers per directory entry).
+; 150 remaining side-tracks = 1228800 bytes -> 300 full 4 KiB blocks.
+; DSM=299 uses 16-bit allocation entries (8 pointers per directory entry).
 dpb_2hd:
-    dw 52                 ; SPT: 26 physical sectors x 2 records
-    db 5,31,3             ; BSH=5 4 KiB, BLM=31, EXM=3 (DSM < 256)
-    dw 242                ; DSM: block numbers 0..242
-    dw 63                 ; DRM: 64 directory entries
+    dw 64                 ; SPT: 8 physical sectors x 8 records
+    db 5,31,1             ; BSH=5 4 KiB, BLM=31, EXM=1 (DSM >= 256)
+    dw 299                ; DSM: block numbers 0..299
+    dw 127                ; DRM: 128 directory entries
     db 0x80,0             ; AL0/AL1: block 0 reserved for directory
-    dw 16                 ; CKS
+    dw 32                 ; CKS
     dw 4                  ; OFF: four reserved side-tracks
 
 ; I: whole HDD, 32x256 physical sectors per head-track.
@@ -1309,25 +1310,25 @@ dpb_hdd:
 ; Keep each CSV/ALV private to its drive; HDD uses no CSV.
 dirbuf equ DISK_WORK_BASE
 csv0 equ dirbuf+128
-csv1 equ csv0+16
-csv2 equ csv1+16
-csv3 equ csv2+16
-csv4 equ csv3+16
-csv5 equ csv4+16
-csv6 equ csv5+16
-csv7 equ csv6+16
-alv0 equ csv7+16
+csv1 equ csv0+32
+csv2 equ csv1+32
+csv3 equ csv2+32
+csv4 equ csv3+32
+csv5 equ csv4+32
+csv6 equ csv5+32
+csv7 equ csv6+32
+alv0 equ csv7+32
 alv1 equ alv0+20
 alv2 equ alv1+20
 alv3 equ alv2+20
 alv4 equ alv3+20
-alv5 equ alv4+31
-alv6 equ alv5+31
-alv7 equ alv6+31
-alv8 equ alv7+31
+alv5 equ alv4+38
+alv6 equ alv5+38
+alv7 equ alv6+38
+alv8 equ alv7+38
 disk_work_end equ alv8+514     ; maximum ~4103 allocation blocks
-%if disk_work_end > DISK_WORK_BASE+DISK_WORK_SIZE
-%error "disk workspace (dirbuf/CSV/ALV) exceeds the 1 KiB reservation"
+%if disk_work_end > fdc2d_buffer || fdc2d_buffer+1024 > DISK_WORK_BASE+DISK_WORK_SIZE
+%error "disk tables or DMA buffer overlap the reserved workspace"
 %endif
 
 ; CP/M-86 Memory Region Table (GETSEGT). INIT detects RAM, then

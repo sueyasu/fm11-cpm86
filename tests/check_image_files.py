@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check arbitrary CP/M 8.3 file payloads in both FM-11 image builders."""
 from pathlib import Path
+import struct
 from tempfile import TemporaryDirectory
 from sys import path
 path.insert(0, "tests")
@@ -9,14 +10,15 @@ import build_boot_2hd as f2hd
 
 
 def check_image(image, reserved, blocksize, files):
-    directory = image[reserved:reserved + 64 * 32]
+    directory = image[reserved:reserved + 128 * 32]
     for index, (name, contents) in enumerate(files):
         entry = directory[index*32:index*32+32]
         stem, suffix = f2d.cpm_name(Path(name))
         assert entry[0] == 0 and entry[1:9] == stem and entry[9:12] == suffix
         assert entry[15] == (len(contents)+127)//128
         required = (len(contents)+blocksize-1)//blocksize
-        numbers = entry[16:16+required]
+        numbers = (struct.unpack_from("<8H", entry, 16)[:required]
+                   if blocksize == 4096 else entry[16:16+required])
         reconstructed = b"".join(
             image[reserved+b*blocksize:reserved+(b+1)*blocksize] for b in numbers
         )

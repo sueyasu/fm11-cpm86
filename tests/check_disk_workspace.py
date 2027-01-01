@@ -15,18 +15,19 @@ assert re.search(r"cld\s+xor ax,ax\s+mov di,DISK_WORK_BASE\s+mov cx,DISK_WORK_SI
 assert "mov word [mrt_tpa_start],TPA_START_SEG" in work
 assert "sub word [mrt_tpa_len],DISK_WORK_PARAS" in work
 assert "add ax,[mrt_tpa_start]" in cache_source
-assert "ST_SEG    equ 0x0840" in Path("src/cbios_selftest.inc").read_text()
+assert "ST_SEG    equ 0x0888" in Path("src/cbios_selftest.inc").read_text()
 
 # Resolve the contiguous near-offset workspace layout independently.
-base, end = 0x4000, 0x4400
-csv_sizes = [16] * 8
-alv_sizes = [20] * 4 + [31] * 4 + [514]
+base, end = 0x4000, 0x4880
+csv_sizes = [32] * 8
+alv_sizes = [20] * 4 + [38] * 4 + [514]
 csv = [base + 128 + sum(csv_sizes[:i]) for i in range(8)] + [0]
 alv = [base + 128 + sum(csv_sizes) + sum(alv_sizes[:i]) for i in range(9)]
-assert alv[-1] + alv_sizes[-1] == base + 974 <= end
+assert alv[-1] + alv_sizes[-1] == base + 1130 <= 0x4480
+assert 0x4480 + 1024 == end
 # Assemble-time guard: growing CSV/ALV past the reservation must fail
 # the build instead of silently overlapping the TPA.
-assert "%if disk_work_end > DISK_WORK_BASE+DISK_WORK_SIZE" in bios_source
+assert "%if disk_work_end > fdc2d_buffer || fdc2d_buffer+1024 > DISK_WORK_BASE+DISK_WORK_SIZE" in bios_source
 assert "%error" in bios_source
 # CSV/ALV sizes follow the DPBs: CSV is CKS bytes, ALV covers DSM+1
 # allocation blocks. HDD has no CSV; its ALV fits the largest model.
@@ -72,8 +73,8 @@ for filename in sys.argv[1:]:
     mrt = struct.unpack_from("<H", image, target+1)[0]-0x2500
     assert image[mrt:mrt+5] == bytes.fromhex("01 00 08 00 78")
     # Actual initialization code, including the addresses of both MRT fields.
-    # NASM may use either the sign-extended immediate or full word for SUB.
-    lead = bytes.fromhex("fc31c0bf0040b90002f3abc706") + struct.pack("<HH", mrt+0x2501, 0x0840)
+    # 0x88 paragraphs requires a full word immediate for SUB.
+    lead = bytes.fromhex("fc31c0bf0040b94004f3abc706") + struct.pack("<HH", mrt+0x2501, 0x0888)
     pos = image.find(lead)
     if pos < 0:  # equivalent XOR AX,AX encoding
         lead = lead[:1] + b"\x33" + lead[2:]
@@ -81,10 +82,11 @@ for filename in sys.argv[1:]:
     assert pos >= 0, (filename, "workspace clear and MRT start")
     sub = pos+len(lead)
     addr = struct.pack("<H", mrt+0x2503)
-    assert (image[sub:sub+6] == b"\x83\x2e"+addr+b"\x40\xc3" or
-            image[sub:sub+7] == b"\x81\x2e"+addr+b"\x40\x00\xc3"), (filename, "MRT length")
+    assert image[sub:sub+7] == b"\x81\x2e"+addr+b"\x88\x00\xc3", (filename, "MRT length")
+    assert image[ptrs[0]-0x2500:ptrs[0]-0x2500+15] == struct.pack("<HBBBHHBBHH",32,4,15,1,151,127,0xc0,0,32,4)
+    assert image[ptrs[4]-0x2500:ptrs[4]-0x2500+15] == struct.pack("<HBBBHHBBHH",64,5,31,1,299,127,0x80,0,32,4)
     # A near CALL reaches this routine from INIT.
     init_pos = 3+struct.unpack_from("<h", image, 1)[0]
     assert any(image[i] == 0xe8 and i+3+struct.unpack_from("<h", image, i+1)[0] == pos
                for i in range(init_pos, init_pos+96)), (filename, "missing INIT reservation")
-    print(f"PASS: {filename}: 974-byte DPH workspace in 1 KiB RAM, TPA 0840h")
+    print(f"PASS: {filename}: 1130-byte disk tables and 1024-byte DMA buffer, TPA 0888h")
