@@ -212,3 +212,10 @@ check-core:
 # The boot target requires a separately supplied CP/M-86 resident core.
 clean:
 	rm -rf $(BUILD)
+
+# Opt-in cross-project source/fixture audit, no assemblers or ROMs required.
+CPM80_REPO ?= ../fm11-cpm80
+CPM3_REPO ?= ../fm11-cpm3
+.PHONY: test-mfm6
+test-mfm6:
+	$(PYTHON) tests/mfm6_exchange.py host-test --cpm80 "$(CPM80_REPO)" --cpm3 "$(CPM3_REPO)"
